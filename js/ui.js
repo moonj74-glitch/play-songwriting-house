@@ -274,8 +274,10 @@
     return ok;
   }
 
+  /* True for the device setting or the game's own Options > Animation > Reduced. */
   function reducedMotion() {
-    return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (document.body && document.body.classList.contains('motion-reduced')) return true;
+    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   }
 
   function confetti() {

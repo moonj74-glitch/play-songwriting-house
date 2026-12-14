@@ -9,6 +9,10 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (Music) {
   'use strict';
 
+  /* SCHEMA is the backup file's formatVersion (and the schema field of a brand-new song).
+     There is no separate migration step: normalizeSong reads every older song shape field by
+     field and fills in anything missing, so old saves and old backups keep loading. Raise this
+     only when the file format really changes, and add the matching step to normalizeSong then. */
   var SCHEMA = 2;
   var KEY_SONGS = 'swh.songs.v1';
   var KEY_PROFILE = 'swh.profile.v1';

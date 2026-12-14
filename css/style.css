@@ -59,7 +59,11 @@ main {
 .eyebrow { text-transform: uppercase; letter-spacing: .08em; font-size: .74rem; font-weight: 800; color: var(--ink-soft); margin: 0 0 .25em; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
 .stack { display: flex; flex-direction: column; gap: 8px; }
+.wav-job { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.wav-job > .btn:first-child { flex: 1 1 auto; }
 .hint { margin: 0; color: var(--ink-soft); }
+.kbd-hint { margin-top: 4px; }
+@media (hover: none) and (pointer: coarse) { .kbd-hint { display: none; } }
 .warn-note { background: #fff1d6; border: 2px dashed #e0a43c; border-radius: 12px; padding: 8px 10px; font-size: .9rem; margin-top: 10px; }
 
 /* ---------------- Buttons & inputs ---------------- */
@@ -158,7 +162,7 @@ main {
 /* ---------------- Top bar ---------------- */
 .topbar {
   position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20;
-  display: flex; align-items: center; gap: 10px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
   padding-block: 8px;
   padding-left: max(12px, env(safe-area-inset-left, 0px));
   padding-right: max(12px, env(safe-area-inset-right, 0px));
@@ -187,6 +191,9 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .tb-save--saving { background: #fff1c9; }
 .tb-save--saved { background: #d6f5e9; color: #0d5c53; }
 .tb-save--error { background: #ffd9d9; color: #9b1c21; }
+.save-banner { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 8px 12px; border: 2px solid #9b1c21; border-radius: 12px; background: #ffd9d9; color: #5c1014; }
+.save-banner[hidden] { display: none; }
+.save-banner p { margin: 0; font-size: .9rem; }
 @media (max-width: 560px) {
   .tb-label { display: none; }
   .tb-brand { display: none; }
@@ -763,6 +770,10 @@ body.text-large .roll { grid-template-rows: 28px repeat(12, 36px); }
   /* Room dots: 44px tall to tap; kept a little narrower so all five still fit beside the song title. */
   .dot-btn { width: 34px; height: 44px; margin-block: -10px; }
   .roll, body.text-large .roll { grid-template-rows: 28px repeat(12, 40px); }
+}
+/* Wide touch screens (tablets, phones turned sideways) have room for full 44 x 44 room dots. */
+@media (pointer: coarse) and (min-width: 760px) {
+  .dot-btn { width: 44px; }
 }
 body.motion-reduced *, body.motion-reduced *::before, body.motion-reduced *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition: none !important; }
 

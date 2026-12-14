@@ -519,6 +519,8 @@
     if (state.demo) { el.appendChild(h('p', { class: 'muted small' }, 'This is a demonstration. Use it as a starting point, or go back to your own melody.')); return; }
     if (!n) {
       el.appendChild(h('p', { class: 'hint' }, 'Tap an empty square to add a note, or drag sideways from it to draw a longer one. Tap a note to select it and change it.'));
+      // Shown until this section has a note; hidden on touch-only screens (see style.css).
+      if (!M.countNotes(song().melody[state.section])) el.appendChild(h('p', { class: 'hint kbd-hint small' }, 'With a keyboard: arrow keys move around the grid and Enter adds a note. On a selected note, arrow keys move it, + and − change its length, and Delete removes it.'));
       return;
     }
     el.appendChild(h('p', { class: 'sel-label' }, h('strong', null, 'Selected: ' + M.degreeName(n.p)), ' · ' + lengthName(n.l) + ' · on ' + stepName(n.s)));

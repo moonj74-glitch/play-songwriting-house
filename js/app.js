@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var SWH = window.SWH, M = SWH.Music, S = SWH.Store, A = SWH.Audio, UI = SWH.UI, h = UI.h;
-  var VERSION = '1.0.0';
+  var VERSION = '1.0.1';
   var UNDO_PART = { melody: 'melody', chords: 'chords', structure: 'arrangement' };
 
   var ROOMS = [
@@ -143,9 +143,14 @@
       else if (view === 'room') {
         var mod = SWH.Rooms[room];
         this.roomModule = mod;
-        var talk = this.crossTalk(room);
-        mod.mount(main, this);
-        if (talk && this.currentGuide) this.currentGuide.say(talk.msg, talk.actions);
+        try {
+          var talk = this.crossTalk(room);
+          mod.mount(main, this);
+          if (talk && this.currentGuide) this.currentGuide.say(talk.msg, talk.actions);
+        } catch (err) {
+          console.error(err);
+          this.roomSnag(main, mod, room);
+        }
       }
       this.updateTopbar();
       window.scrollTo(0, 0);
@@ -153,6 +158,20 @@
       // leave focus alone when the mount opened a dialog (a Concert opens the sing-along stage)
       if (heading && view !== 'title' && !document.querySelector('[aria-modal="true"]')) { heading.setAttribute('tabindex', '-1'); try { heading.focus({ preventScroll: true }); } catch (e) { heading.focus(); } }
       document.title = (view === 'room' ? this.roomInfo(room).name + ' · ' : view === 'shelf' ? 'Song Shelf · ' : '') + 'Songwriting House';
+    },
+    /* A room failed to open: never leave a half-built screen. The song is saved first. */
+    roomSnag: function (main, mod, room) {
+      var self = this, info = this.roomInfo(room);
+      if (mod && mod.unmount) { try { mod.unmount(); } catch (e) { /* ignore */ } }
+      this.roomModule = null;
+      this.currentGuide = null;
+      this.flushSave();
+      UI.clear(main);
+      main.appendChild(h('section', { class: 'panel room-snag', 'data-test': 'room-snag' },
+        h('h1', null, 'This room hit a snag'),
+        h('p', null, 'Something went wrong while opening the ' + (info ? info.name : 'room') + '. Your song is safe.'),
+        h('div', { class: 'stack' },
+          h('button', { type: 'button', class: 'btn btn-primary', 'data-test': 'snag-house', onclick: function () { self.go('house'); } }, 'Back to the house'))));
     },
     refreshView: function () {
       if (this.view === 'room') this.mount('room', this.room);
@@ -326,8 +345,17 @@
       this.flushSave(true);
       var self = this;
       // Check after this moment, so a song that is just starting is seen as playing.
+      // If the device's audio clock stops moving (some web views, a stalled tab), don't wait forever:
+      // after 5 seconds with no progress, or with sound paused, show the celebration anyway.
+      var lastBeat = null, stuckSince = 0;
       setTimeout(function waitForQuiet() {
-        if (A.isPlaying()) { setTimeout(waitForQuiet, 400); return; }
+        if (A.isPlaying()) {
+          var beat = A.currentBeat(), now = Date.now();
+          if (A.state() !== 'running' || beat === lastBeat) { if (!stuckSince) stuckSince = now; }
+          else stuckSince = 0;
+          lastBeat = beat;
+          if (!stuckSince || now - stuckSince < 5000) { setTimeout(waitForQuiet, 400); return; }
+        }
         self.celebrate();
       }, 300);
       if (this.currentGuide) this.currentGuide.say('Your first song is saved and complete. Listen all the way through, then something new opens up.');
@@ -592,6 +620,31 @@
       bar.appendChild(this.tb.save);
       bar.appendChild(this.tb.shelf);
       bar.appendChild(this.tb.opts);
+      // Stays in view while saving fails, until a save works again or a backup is downloaded.
+      // Not a live region: the warning toast already announces the problem once.
+      this.tb.banner = h('div', { class: 'save-banner', 'data-test': 'save-banner', hidden: true });
+      bar.appendChild(this.tb.banner);
+    },
+    updateSaveBanner: function (state) {
+      var el = this.tb && this.tb.banner, self = this;
+      if (!el || state === 'saving') return; // keep it steady while typing; the next result decides
+      // A backup hides it only until the song changes again.
+      var backedUp = this.song && this.bannerBackupAt && this.song.updatedAt <= this.bannerBackupAt;
+      var show = (state === 'error' || state === 'deleted') && !!this.song && !backedUp;
+      if (state !== 'error' && state !== 'deleted') this.bannerBackupAt = 0;
+      if (!show) { el.hidden = true; UI.clear(el); el.removeAttribute('data-state'); return; }
+      if (!el.hidden && el.getAttribute('data-state') === state) return;
+      UI.clear(el);
+      el.setAttribute('data-state', state);
+      el.appendChild(h('p', null, h('strong', null, state === 'deleted' ? 'This song was deleted in another tab. ' : 'Your latest changes could not be saved on this device. '),
+        'Download a backup to keep them.'));
+      el.appendChild(h('button', { type: 'button', class: 'btn btn-small', 'data-test': 'banner-backup', onclick: function () {
+        if (!self.song) return;
+        UI.downloadText(S.safeFileStem(self.song.title) + ' backup.json', S.exportSongs([self.song]));
+        self.bannerBackupAt = self.song.updatedAt;
+        self.updateSaveBanner(state);
+      } }, SWH.NO_DOWNLOADS ? 'Copy backup' : 'Download backup'));
+      el.hidden = false;
     },
     updateTopbar: function () {
       var bar = document.getElementById('topbar');
@@ -618,6 +671,7 @@
       this.tb.save.className = 'tb-save tb-save--' + state;
       this.tb.save.textContent = state === 'saving' ? 'Saving…' : state === 'saved' ? 'Saved' :
         state === 'temporary' ? 'In this tab only' : state === 'deleted' ? 'Deleted in another tab' : 'Not saved';
+      this.updateSaveBanner(state);
     },
 
     /* ---------------- Title screen & welcome ---------------- */
