@@ -582,7 +582,8 @@
         home: h('button', { type: 'button', class: 'tb-btn tb-home', onclick: function () { self.go('house'); }, 'aria-label': 'Go to the house map' }, UI.icon('home'), h('span', { class: 'tb-label' }, 'House')),
         title: h('span', { class: 'tb-title' }),
         dots: h('span', { class: 'tb-dots' }),
-        save: h('span', { class: 'tb-save', role: 'status', 'aria-live': 'polite' }),
+        // Not a live region: it changes on every keystroke. Save problems are announced by toasts instead.
+        save: h('span', { class: 'tb-save' }),
         shelf: h('button', { type: 'button', class: 'tb-btn tb-shelf', onclick: function () { self.go('shelf'); }, 'data-test': 'tb-shelf' }, UI.icon('shelf'), h('span', { class: 'tb-label' }, 'My Songs')),
         opts: h('button', { type: 'button', class: 'tb-btn tb-opts', onclick: function () { self.showOptions(); }, 'aria-label': 'Options and help', 'data-test': 'tb-options' }, UI.icon('gear'), h('span', { class: 'tb-label' }, 'Options'))
       };

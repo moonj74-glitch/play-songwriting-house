@@ -21,7 +21,15 @@
   ];
 
   var state = { section: 'verse1', focus: { key: 'verse1', i: 0 }, rhythmOpen: null, spark: 0, choosingTopic: false };
-  var app, shell, guide, refs, lastSel = null, playing = null;
+  var app, shell, guide, refs, lastSel = null, playing = null, rhymeNoteTimer = null, lastRhymeNote = '';
+  function announceRhymes(text) {
+    clearTimeout(rhymeNoteTimer);
+    rhymeNoteTimer = setTimeout(function () {
+      if (!refs || !refs.rhymeLive || text === lastRhymeNote) return;
+      lastRhymeNote = text;
+      refs.rhymeLive.textContent = text;
+    }, 800);
+  }
 
   function song() { return app.song; }
   function topic() { return L.TOPICS.filter(function (t) { return t.id === song().topic; })[0] || null; }
@@ -39,12 +47,16 @@
     var aside = h('aside', { class: 'room-aside' });
     refs.topic = h('div', { class: 'panel topic-panel' });
     refs.write = h('div', { class: 'panel write-panel' });
-    refs.rhyme = h('div', { class: 'panel rhyme-panel', 'aria-live': 'polite' });
+    refs.rhyme = h('div', { class: 'panel rhyme-panel' });
+    // The panel redraws on every keystroke, so screen readers hear only a short summary, once typing pauses.
+    refs.rhymeLive = h('div', { class: 'sr-only', 'aria-live': 'polite' });
+    lastRhymeNote = '';
     refs.scraps = h('div', { class: 'panel scraps-panel' });
     refs.challenges = h('div');
     main.appendChild(refs.topic);
     main.appendChild(refs.write);
     aside.appendChild(refs.rhyme);
+    aside.appendChild(refs.rhymeLive);
     aside.appendChild(refs.scraps);
     aside.appendChild(refs.challenges);
     shell.body.appendChild(main);
@@ -58,7 +70,7 @@
     app.renderRoomNav('lyrics', shell.nav);
   }
 
-  function unmount() { A.stop(); UI.stopSpeaking(); playing = null; }
+  function unmount() { A.stop(); UI.stopSpeaking(); playing = null; clearTimeout(rhymeNoteTimer); }
 
   /* ---------------- Topic & sparks ---------------- */
   function renderTopic() {
@@ -116,10 +128,11 @@
       var on = sec.key === state.section;
       tabs.appendChild(h('button', {
         type: 'button', role: 'tab', 'aria-selected': on ? 'true' : 'false', class: 'tab' + (on ? ' on' : ''), 'data-section': sec.key,
+        'aria-controls': on ? 'lyric-lines' : null,
         onclick: function () { state.section = sec.key; state.rhythmOpen = null; state.focus = { key: sec.key, i: 0 }; renderWrite(); renderRhyme(); }
       }, sec.label, h('span', { class: 'tab-count' + (filled ? ' some' : '') }, filled + '/4')));
     });
-    el.appendChild(tabs);
+    el.appendChild(UI.rovingKeys(tabs, 'data-section'));
     var sec = SECTIONS.filter(function (x) { return x.key === state.section; })[0];
     el.appendChild(h('div', { class: 'section-head' }, h('p', { class: 'section-intro' }, sec.intro),
       UI.canSpeak() ? h('button', { type: 'button', class: 'btn btn-small', 'data-test': 'speak', onclick: function () {
@@ -131,7 +144,7 @@
     refs.scheme = h('div', { class: 'scheme' });
     el.appendChild(refs.scheme);
     refs.lines = [];
-    var list = h('div', { class: 'lines', role: 'tabpanel', 'aria-label': sec.label + ' lyrics' });
+    var list = h('div', { class: 'lines', id: 'lyric-lines', role: 'tabpanel', 'aria-label': sec.label + ' lyrics' });
     for (var i = 0; i < 4; i++) list.appendChild(lineRow(sec, i));
     el.appendChild(list);
     updateScheme();
@@ -190,6 +203,11 @@
     return row;
   }
 
+  /* Screen readers ignore aria-label on a plain span, so give labelled spans role="img". */
+  function spanLabel(el, label) {
+    if (label) { el.setAttribute('role', 'img'); el.setAttribute('aria-label', label); }
+    else { el.removeAttribute('role'); el.removeAttribute('aria-label'); }
+  }
   function updateLine(i) {
     var r = refs.lines[i];
     if (!r) return;
@@ -201,13 +219,13 @@
       // Every verse sings the same melody, so a line that matches verse 1 fits the tune as written.
       r.syl.textContent = (n ? '\u2248' + n : '\u2013') + ' / ' + ref + ' syl';
       r.syl.className = 'syl syl-ref' + (n && Math.abs(n - ref) <= 1 ? ' syl-match' : '');
-      r.syl.setAttribute('aria-label', (n ? 'about ' + n : 'no') + ' syllables; verse 1 line ' + (i + 1) + ' has about ' + ref);
+      spanLabel(r.syl, (n ? 'about ' + n : 'no') + ' syllables; verse 1 line ' + (i + 1) + ' has about ' + ref);
       r.syl.title = 'Verse 1, line ' + (i + 1) + ' has about ' + ref + ' syllables. Lines close to that fit the same tune.';
       return;
     }
     r.syl.className = 'syl';
     r.syl.textContent = n ? '\u2248' + n + ' syl' : '';
-    r.syl.setAttribute('aria-label', n ? 'about ' + n + ' syllables' : '');
+    spanLabel(r.syl, n ? 'about ' + n + ' syllables' : '');
   }
 
   function updateTabCounts() {
@@ -230,7 +248,7 @@
       if (!r) return;
       r.tag.textContent = L1 && sch.rhymed[i] ? L1 : '';
       r.tag.style.background = L1 && sch.rhymed[i] ? TAG_COLORS[L1] || '#ddd' : 'transparent';
-      r.tag.setAttribute('aria-label', L1 && sch.rhymed[i] ? 'rhyme group ' + L1 : '');
+      spanLabel(r.tag, L1 && sch.rhymed[i] ? 'rhyme group ' + L1 : '');
     });
     var el = UI.clear(refs.scheme);
     var filled = lines.filter(function (l) { return l.trim(); }).length;
@@ -311,14 +329,18 @@
     if (!word) {
       el.appendChild(h('p', { class: 'muted' }, 'Type a line, and I will look for words that rhyme with its last word.'));
       el.appendChild(h('p', { class: 'small muted' }, 'Rhyming is a tool, not a rule.'));
+      announceRhymes('');
       return;
     }
     var res = L.rhymesWith(word);
     el.appendChild(h('p', null, 'Rhymes for ', h('strong', null, '“' + word + '”'), h('span', { class: 'muted small' }, ' (from ' + basis + ')')));
     if (!res.perfect.length && !res.near.length) {
       el.appendChild(h('p', { class: 'muted' }, 'I do not know rhymes for that one yet. Try saying it out loud and listing words with the same ending sound.'));
+      announceRhymes('No rhymes found for ' + word + '.');
       return;
     }
+    var nR = res.perfect.length + res.near.length;
+    announceRhymes(nR + ' rhyme' + (nR === 1 ? '' : 's') + ' for ' + word + '.');
     var chips = function (list) {
       var row = h('div', { class: 'chip-row' });
       list.forEach(function (w) { row.appendChild(h('button', { type: 'button', class: 'chip', onmousedown: keepSel, onclick: function () { insertWord(w); } }, w)); });

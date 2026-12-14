@@ -108,7 +108,7 @@
     }, 'choices-3'));
     var tabs = h('div', { class: 'bar-tabs', role: 'tablist', 'aria-label': 'Bars' });
     for (var b = 0; b < 4; b++) tabs.appendChild(barTab(b));
-    el.appendChild(tabs);
+    el.appendChild(UI.rovingKeys(tabs, 'data-bar'));
   }
   function noteCountLabel(k) { var n = M.countNotes(song().melody[k]); return n ? n + ' note' + (n === 1 ? '' : 's') : 'empty'; }
   function barTab(b) {
@@ -120,7 +120,7 @@
     var on = b === state.bar;
     return h('button', {
       type: 'button', role: 'tab', 'aria-selected': on ? 'true' : 'false', class: 'bar-tab' + (on ? ' on' : '') + (state.playBar === b ? ' playing' : ''), 'data-bar': b,
-      'aria-label': 'Bar ' + (b + 1) + ', ' + bar.length + ' notes',
+      'aria-label': 'Bar ' + (b + 1) + ', ' + bar.length + ' notes', 'aria-controls': on ? 'melody-roll' : null,
       onclick: function () { state.bar = b; state.sel = null; renderAll(); }
     }, h('span', { class: 'bar-tab-label' }, 'Bar ' + (b + 1)), mini);
   }
@@ -130,7 +130,7 @@
     var el = refs.editor;
     refs.context = h('div', { class: 'melody-context' });
     refs.brushes = h('div', { class: 'brush-row' });
-    refs.roll = h('div', { class: 'roll', role: 'group', 'aria-label': 'Note grid' });
+    refs.roll = h('div', { class: 'roll', id: 'melody-roll', role: 'group', 'aria-label': 'Note grid' });
     refs.selTools = h('div', { class: 'sel-tools', 'aria-live': 'polite' });
     refs.transport = h('div', { class: 'transport' });
     refs.tools = h('div', { class: 'tool-row' });

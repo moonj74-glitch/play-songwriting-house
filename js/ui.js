@@ -300,6 +300,42 @@
   }
 
   /* Radio-style button group. options: [{value,label,sub?}] */
+  /* Arrow keys for radio groups and tab lists, with one tab stop per group (roving tabindex).
+     Moving with the arrows also chooses the item, like native radio buttons. Rooms usually redraw
+     after a choice, so focus is put back on the same item in the redrawn group. */
+  function rovingKeys(group, attr, vertical) {
+    function items(g) { return Array.prototype.filter.call(g.children, function (c) { return c.hasAttribute && c.hasAttribute(attr); }); }
+    var all = items(group);
+    var cur = all.filter(function (c) { return c.getAttribute('aria-checked') === 'true' || c.getAttribute('aria-selected') === 'true'; })[0] || all[0];
+    all.forEach(function (c) { c.setAttribute('tabindex', c === cur ? '0' : '-1'); });
+    group.addEventListener('keydown', function (e) {
+      var list = items(group).filter(function (c) { return !c.disabled; });
+      var i = list.indexOf(document.activeElement);
+      if (i === -1 || e.altKey || e.ctrlKey || e.metaKey) return;
+      var k = e.key, j;
+      if (k === 'ArrowRight' || (vertical && k === 'ArrowDown')) j = (i + 1) % list.length;
+      else if (k === 'ArrowLeft' || (vertical && k === 'ArrowUp')) j = (i - 1 + list.length) % list.length;
+      else if (k === 'Home') j = 0;
+      else if (k === 'End') j = list.length - 1;
+      else return;
+      e.preventDefault();
+      var target = list[j], val = target.getAttribute(attr), role = group.getAttribute('role'), label = group.getAttribute('aria-label');
+      list.forEach(function (c) { c.setAttribute('tabindex', c === target ? '0' : '-1'); });
+      target.focus();
+      target.click();
+      setTimeout(function () {
+        if (document.body.contains(target)) { if (document.activeElement !== target) target.focus(); return; }
+        var groups = document.querySelectorAll('[role="' + role + '"]');
+        for (var g = 0; g < groups.length; g++) {
+          if (groups[g].getAttribute('aria-label') !== label) continue;
+          var hit = items(groups[g]).filter(function (c) { return c.getAttribute(attr) === val; })[0];
+          if (hit) { hit.focus(); return; }
+        }
+      }, 0);
+    });
+    return group;
+  }
+
   function choiceGroup(label, options, value, onChange, cls) {
     var group = h('div', { class: 'choice-group ' + (cls || ''), role: 'radiogroup', 'aria-label': label });
     options.forEach(function (o) {
@@ -310,7 +346,7 @@
         onclick: function () { onChange(o.value); }
       }, h('span', { class: 'choice-label' }, o.label), o.sub ? h('span', { class: 'choice-sub' }, o.sub) : null));
     });
-    return group;
+    return rovingKeys(group, 'data-value', true);
   }
 
   var ICONS = {
@@ -328,7 +364,7 @@
   function icon(name) { return h('span', { class: 'ico', html: ICONS[name] || '' }); }
 
   SWH.UI = {
-    h: h, clear: clear, toast: toast, modal: modal, trapFocus: trapFocus, confirmBox: confirmBox, guide: guide,
+    h: h, clear: clear, toast: toast, modal: modal, trapFocus: trapFocus, rovingKeys: rovingKeys, confirmBox: confirmBox, guide: guide,
     downloadText: downloadText, downloadBlob: downloadBlob, showTextBox: showTextBox, copyText: copyText, canSpeak: canSpeak, speak: speak, stopSpeaking: stopSpeaking, confetti: confetti, formatDate: formatDate,
     choiceGroup: choiceGroup, icon: icon, reducedMotion: reducedMotion
   };
