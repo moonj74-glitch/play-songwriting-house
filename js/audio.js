@@ -479,6 +479,10 @@
        song took 90 s; in 2 s chunks, 19 s). So render the notes in short chunks and add them up (the
        per-part gains are linear), then run the master gain and compressor once over the whole mix. */
     var CHUNK = 2, chunks = [];
+    /* opts.isCancelled() is checked between chunks, so a long render can be stopped part way. */
+    function checkCancel() {
+      if (opts.isCancelled && opts.isCancelled()) { var err = new Error('Rendering was cancelled.'); err.cancelled = true; throw err; }
+    }
     rendered.events.forEach(function (ev) {
       var t = 0.05 + ev.beat * spb, k = Math.floor(t / CHUNK);
       (chunks[k] = chunks[k] || { start: k * CHUNK, end: 0, evs: [] }).evs.push(ev);
@@ -488,6 +492,7 @@
     var count = chunks.filter(Boolean).length, finished = 0;
     var done = chunks.reduce(function (p, ch) {
       return !ch ? p : p.then(function () {
+        checkCancel();
         var oc = new OAC(1, Math.max(1, Math.ceil((ch.end - ch.start) * sr)), sr);
         var parts = makeParts(oc, oc.destination, mix);
         ch.evs.forEach(function (ev) { scheduleEvent(oc, parts, ev, 0.05 + ev.beat * spb - ch.start, spb, sound); });
@@ -499,6 +504,7 @@
       });
     }, Promise.resolve());
     return done.then(function () {
+      checkCancel();
       var oc = new OAC(1, frames, sr), buf = oc.createBuffer(1, frames, sr), src = oc.createBufferSource();
       buf.getChannelData(0).set(raw);
       src.buffer = buf;
