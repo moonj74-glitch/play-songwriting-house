@@ -64,7 +64,8 @@
     var c = getCtx();
     if (!c) return;
     try { if (navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback'; } catch (e) { /* not supported */ }
-    if (c.state === 'suspended' && c.resume) { var r = c.resume(); if (r && r.catch) r.catch(function () {}); }
+    // iPhone/iPad can leave the context 'interrupted' (a call, Siri, another app), not only 'suspended'.
+    if (c.state !== 'running' && c.resume) { try { var r = c.resume(); if (r && r.catch) r.catch(function () {}); } catch (e) { /* ignore */ } }
     if (!unlockedOnce) {
       unlockedOnce = true;
       try {
@@ -333,9 +334,10 @@
   }
 
   /* ---------------- Playback ---------------- */
-  function finish(session, stopped) {
+  function finish(session, stopped, error) {
     if (session.done) return;
     session.done = true;
+    clearTimeout(session.wake);
     if (session.raf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(session.raf);
     clearTimeout(session.timer);
     clearInterval(session.pump);
@@ -349,7 +351,7 @@
     }
     setTimeout(function () { try { session.bus.disconnect(); } catch (e) { /* ignore */ } }, stopped ? 400 : 2500);
     if (current === session) current = null;
-    if (session.opts.onEnd) { try { session.opts.onEnd({ stopped: stopped }); } catch (e) { console.error(e); } }
+    if (session.opts.onEnd) { try { session.opts.onEnd(error ? { stopped: stopped, error: error } : { stopped: stopped }); } catch (e) { console.error(e); } }
   }
 
   function play(rendered, opts) {
@@ -418,6 +420,16 @@
     }
     session.raf = requestAnimationFrame(tick);
     current = session;
+    /* If the device still has sound paused a second later (for example after a phone call on
+       iPhone), stop cleanly so the Play buttons reset instead of waiting forever. */
+    if (c.state !== 'running') {
+      session.wake = setTimeout(function () {
+        if (session.done || c.state === 'running') return;
+        stats.suspendedPlays = (stats.suspendedPlays || 0) + 1;
+        finish(session, true, 'suspended');
+        if (SWH.UI && SWH.UI.toast) SWH.UI.toast('The device has paused sound (maybe a call or another app). Tap Play again to try.', 'warn');
+      }, 1000);
+    }
     return session;
   }
 
