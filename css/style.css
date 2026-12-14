@@ -728,6 +728,7 @@ button, a, label { -webkit-tap-highlight-color: transparent; }
 /* ---------------- 1.0 additions ---------------- */
 .section-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-start; justify-content: space-between; }
 .section-head .section-intro { flex: 1; min-width: 220px; }
+.section-head .lyric-hist { margin-top: 0; }
 .spark-rule { background: #efe7ff; border: 2px dashed var(--violet); border-radius: 12px; padding: 8px 12px; font-size: .95rem; }
 .spark-card { text-align: center; }
 .spark-big { font-size: 1.6rem; font-weight: 900; margin-bottom: .3em; }

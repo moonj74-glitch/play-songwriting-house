@@ -22,6 +22,18 @@
 
   var state = { section: 'verse1', focus: { key: 'verse1', i: 0 }, rhythmOpen: null, spark: 0, choosingTopic: false };
   var app, shell, guide, refs, lastSel = null, playing = null, rhymeNoteTimer = null, lastRhymeNote = '';
+  // Typing makes one undo step per burst: a new step starts on another line or after a short pause.
+  var typing = null;
+  function typingUndo(key, i, label) {
+    var now = Date.now(), same = typing && typing.key === key && typing.i === i && now - typing.at < 1500;
+    typing = { key: key, i: i, at: now };
+    return same ? null : 'Edit ' + label + ' line ' + (i + 1);
+  }
+  function renderHist() {
+    if (!refs || !refs.hist) return;
+    UI.clear(refs.hist);
+    app.historyButtons().forEach(function (b) { refs.hist.appendChild(b); });
+  }
   function announceRhymes(text) {
     clearTimeout(rhymeNoteTimer);
     rhymeNoteTimer = setTimeout(function () {
@@ -36,6 +48,7 @@
 
   function mount(container, a) {
     app = a;
+    typing = null;
     var s = song();
     state.choosingTopic = !s.topic;
     guide = UI.guide('quill', { tips: TIPS });
@@ -134,7 +147,8 @@
     });
     el.appendChild(UI.rovingKeys(tabs, 'data-section'));
     var sec = SECTIONS.filter(function (x) { return x.key === state.section; })[0];
-    el.appendChild(h('div', { class: 'section-head' }, h('p', { class: 'section-intro' }, sec.intro),
+    refs.hist = h('span', { class: 'row lyric-hist' });
+    el.appendChild(h('div', { class: 'section-head' }, h('p', { class: 'section-intro' }, sec.intro), refs.hist,
       UI.canSpeak() ? h('button', { type: 'button', class: 'btn btn-small', 'data-test': 'speak', onclick: function () {
         var said = UI.speak(song().lyrics[sec.key], function () { /* finished */ });
         if (!said) { UI.toast('Write a line first, then I can read it to you.'); return; }
@@ -148,6 +162,7 @@
     for (var i = 0; i < 4; i++) list.appendChild(lineRow(sec, i));
     el.appendChild(list);
     updateScheme();
+    renderHist();
   }
 
   function lineRow(sec, i) {
@@ -167,7 +182,8 @@
     var scrapBtn = h('button', { type: 'button', class: 'btn-mini', 'aria-label': 'Move line ' + (i + 1) + ' to scrap paper', onclick: function () {
       var text = song().lyrics[sec.key][i];
       if (!text.trim()) { UI.toast('That line is empty.'); return; }
-      app.commit(function (x) { x.scraps.unshift(text); x.scraps = x.scraps.slice(0, 30); x.lyrics[sec.key][i] = ''; });
+      typing = null;
+      app.commit(function (x) { x.scraps.unshift(text); x.scraps = x.scraps.slice(0, 30); x.lyrics[sec.key][i] = ''; }, { undo: 'Move line to scrap paper' });
       guide.say('Saved to scrap paper. Nothing is lost. Try a fresh version of that line.');
       renderWrite(); renderScraps(); afterChange();
     } }, 'Scrap');
@@ -184,7 +200,7 @@
     input.addEventListener('input', function () {
       track();
       var v = input.value.slice(0, 90);
-      app.commit(function (x) { x.lyrics[sec.key][i] = v; });
+      app.commit(function (x) { x.lyrics[sec.key][i] = v; }, { undo: typingUndo(sec.key, i, sec.label) });
       updateLine(i);
       updateScheme();
       updateTabCounts();
@@ -310,6 +326,7 @@
     var pre = before && !/\s$/.test(before) ? ' ' : '';
     var post = after && !/^[\s.,!?]/.test(after) ? ' ' : '';
     var nv = (before + pre + word + post + after).slice(0, 90);
+    typing = null; // an added word is its own undo step
     input.value = nv;
     var pos = Math.min(nv.length, (before + pre + word).length);
     input.focus();
@@ -364,8 +381,10 @@
       list.appendChild(h('li', null, h('span', { class: 'scrap-text' }, text),
         h('button', { type: 'button', class: 'btn-mini', 'aria-label': 'Use this scrap in a line', onclick: function () { useScrap(idx); } }, 'Use'),
         h('button', { type: 'button', class: 'btn-mini', 'aria-label': 'Throw this scrap away', onclick: function () {
-          app.commit(function (x) { x.scraps.splice(idx, 1); });
+          typing = null;
+          app.commit(function (x) { x.scraps.splice(idx, 1); }, { undo: 'Throw away a scrap' });
           renderScraps();
+          renderHist();
         } }, '✕')));
     });
     el.appendChild(list);
@@ -378,12 +397,13 @@
     var key = state.section;
     var i = f ? f.i : s.lyrics[key].findIndex(function (l) { return !l.trim(); });
     if (i < 0) i = 0;
+    typing = null;
     app.commit(function (x) {
       var old = x.lyrics[key][i];
       x.scraps.splice(idx, 1);
       if (old.trim()) x.scraps.unshift(old);
       x.lyrics[key][i] = text;
-    });
+    }, { undo: 'Use a scrap' });
     guide.say('Back on the page in line ' + (i + 1) + '.');
     renderWrite(); renderScraps(); renderRhyme(); afterChange();
   }
@@ -394,6 +414,7 @@
     refs.challenges.appendChild(app.challengeList('lyrics'));
   }
   function afterChange() {
+    renderHist();
     app.renderRoomNav('lyrics', shell.nav);
     app.refreshProps(shell, 'lyrics');
   }

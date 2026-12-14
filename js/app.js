@@ -2,8 +2,11 @@
 (function () {
   'use strict';
   var SWH = window.SWH, M = SWH.Music, S = SWH.Store, A = SWH.Audio, UI = SWH.UI, h = UI.h;
-  var VERSION = '1.0.1';
-  var UNDO_PART = { melody: 'melody', chords: 'chords', structure: 'arrangement' };
+  var VERSION = '1.0.2';
+  var UNDO_PART = { lyrics: 'lyrics', melody: 'melody', chords: 'chords', structure: 'arrangement' };
+  // Song fields each undo part restores. Lyric undo also restores scrap paper, so a line moved to scraps comes back once.
+  var UNDO_FIELDS = { lyrics: ['lyrics', 'scraps'] };
+  function undoFields(part) { return UNDO_FIELDS[part] || [part]; }
 
   var ROOMS = [
     { id: 'lyrics', name: 'Lyric Workshop', place: "Quill's Library", char: 'quill', where: 'upstairs on the left',
@@ -224,8 +227,9 @@
     },
     /*
      * Undo is per room and restores only that room's part of the song
-     * (melody, chords or arrangement). Lyrics, title, key, sounds and
-     * other rooms' work are never rolled back by an undo.
+     * (lyric lines with scrap paper, melody, chords or arrangement). Title, key,
+     * topic, sounds and other rooms' work are never rolled back by an undo.
+     * History lives in memory only; it is never saved.
      */
     undoPart: function () { return UNDO_PART[this.room] || null; },
     hist: function (part) { return this.history[part] || (this.history[part] = { undo: [], redo: [] }); },
@@ -234,18 +238,20 @@
       part = part || this.undoPart();
       if (!part || !this.song) return;
       var hs = this.hist(part);
-      hs.undo.push({ label: label, part: part, json: JSON.stringify(this.song[part]) });
+      hs.undo.push({ label: label, part: part, json: this.snapPart(part) });
       if (hs.undo.length > 40) hs.undo.shift();
       hs.redo = [];
     },
     canUndo: function () { var p = this.undoPart(); return !!p && this.hist(p).undo.length > 0; },
     canRedo: function () { var p = this.undoPart(); return !!p && this.hist(p).redo.length > 0; },
     undoLabel: function () { var p = this.undoPart(), u = p ? this.hist(p).undo : []; return u.length ? u[u.length - 1].label : ''; },
+    snapPart: function (part) { var s = this.song; return JSON.stringify(undoFields(part).map(function (f) { return s[f]; })); },
     applyPart: function (entry) {
-      var temp = JSON.parse(JSON.stringify(this.song));
-      temp[entry.part] = JSON.parse(entry.json);
+      var temp = JSON.parse(JSON.stringify(this.song)), vals = JSON.parse(entry.json), self = this;
+      var fields = undoFields(entry.part);
+      fields.forEach(function (f, i) { temp[f] = vals[i]; });
       var fixed = S.normalizeSong(temp);
-      this.song[entry.part] = fixed[entry.part];
+      fields.forEach(function (f) { self.song[f] = fixed[f]; });
       this.song.updatedAt = Date.now();
       S.advanceReached(this.song);
       this.scheduleSave();
@@ -256,7 +262,7 @@
       if (!p) return;
       var hs = this.hist(p), entry = hs.undo.pop();
       if (!entry) return;
-      hs.redo.push({ label: entry.label, part: p, json: JSON.stringify(this.song[p]) });
+      hs.redo.push({ label: entry.label, part: p, json: this.snapPart(p) });
       this.applyPart(entry);
       UI.toast('Undid: ' + entry.label);
     },
@@ -265,7 +271,7 @@
       if (!p) return;
       var hs = this.hist(p), entry = hs.redo.pop();
       if (!entry) return;
-      hs.undo.push({ label: entry.label, part: p, json: JSON.stringify(this.song[p]) });
+      hs.undo.push({ label: entry.label, part: p, json: this.snapPart(p) });
       this.applyPart(entry);
       UI.toast('Redid: ' + entry.label);
     },
