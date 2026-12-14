@@ -266,10 +266,13 @@
     var midi = M.degreeToMidi(d, song().key);
     if (!state.writeKeys || state.demo) { A.previewNote(midi, song().sound.lead, 0.5); return; }
     // the next free spot: after the last note of this bar, or the next bar with room
-    var b = state.bar;
+    var from = state.bar, b = from;
     while (b < 4 && barEnd(bars()[b]) >= M.STEPS_PER_BAR) b++;
     if (b > 3) { A.previewNote(midi, song().sound.lead, 0.5); say('Every bar from here on is full. Pick an earlier bar or clear one to write more.'); return; }
-    if (b !== state.bar) { state.bar = b; say('Bar ' + b + ' is full, so I moved on to bar ' + (b + 1) + '.'); }
+    if (b !== from) {
+      state.bar = b;
+      say((b - from > 1 ? 'Bars ' + (from + 1) + '–' + b + ' are full' : 'Bar ' + b + ' is full') + ', so I moved on to bar ' + (b + 1) + '.');
+    }
     var at = barEnd(curBar()), prev = curBar(), res = M.placeNote(prev, at, state.brush, d);
     commitBar(res.bar, 'Add note');
     state.sel = null;
@@ -709,11 +712,11 @@
     var bars3 = [1, 2, 3].map(function (k) { return '<line x1="' + (k * W / 4) + '" y1="0" x2="' + (k * W / 4) + '" y2="' + H + '" stroke="#2b2140" stroke-opacity=".15" stroke-dasharray="3 3"/>'; }).join('');
     el.appendChild(h('div', { class: 'shape-plot', html: '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" aria-hidden="true">' + bars3 +
       '<path d="' + path + '" fill="none" stroke="#2b2140" stroke-opacity=".35" stroke-width="2" vector-effect="non-scaling-stroke"/>' + segs + '</svg>' }));
-    var steps = Math.round(sh.stepShare * 100);
+    var steps = Math.round(sh.stepShare * 100), skips = Math.round(sh.skipShare * 100);
     el.appendChild(h('ul', { class: 'shape-facts' },
       h('li', null, CONTOUR_TEXT[sh.contour]),
       h('li', null, 'It spans ' + sh.range + ' row' + (sh.range === 1 ? '' : 's') + ', from ' + M.degreeName(sh.low.p) + ' up to ' + M.degreeName(sh.high.p) + (sh.range > 8 ? ', a wide range to sing.' : sh.range <= 4 ? ', a narrow, easy-to-sing range.' : '.')),
-      h('li', null, sh.count > 1 ? (steps + '% of the moves go to a neighboring row' + (sh.leaps ? ', with ' + sh.leaps + ' bigger leap' + (sh.leaps === 1 ? '' : 's') : '') + (sh.repeats ? ' and ' + sh.repeats + ' repeated note' + (sh.repeats === 1 ? '' : 's') : '') + '.') : 'One note so far.'),
+      h('li', null, sh.count > 1 ? (steps + '% of the moves go to a neighboring row' + (skips ? ', ' + skips + '% skip one row' : '') + (sh.leaps ? ', with ' + sh.leaps + ' bigger leap' + (sh.leaps === 1 ? '' : 's') : '') + (sh.repeats ? ' and ' + sh.repeats + ' repeated note' + (sh.repeats === 1 ? '' : 's') : '') + '.') : 'One note so far.'),
       h('li', null, 'The highest point lands in bar ' + (sh.high.bar + 1) + '.')));
   }
 

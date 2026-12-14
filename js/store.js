@@ -51,7 +51,8 @@
       arrangement: ['verse1', 'chorus', 'verse2', 'chorus'],
       scraps: [],
       flags: { reached: 0, structureOK: false, studioPlayed: false, saved: false },
-      stats: { compareUsed: false, arrangements: [], tempos: [], soundsChanged: false, fullPlays: 0, plays: 0, keys: [], mixed: false, sketched: false, spoken: false }
+      stats: { compareUsed: false, arrangements: [], tempos: [], soundsChanged: false, fullPlays: 0, plays: 0, keys: [], mixed: false, sketched: false, spoken: false,
+        startKey: KEY_IDS.indexOf(opts.key) !== -1 ? opts.key : 'C' }
     };
   }
 
@@ -118,6 +119,8 @@
       keys: Array.isArray(st.keys) ? st.keys.filter(function (x) { return KEY_IDS.indexOf(x) !== -1; }).slice(0, 20) : [],
       mixed: bool(st.mixed), sketched: bool(st.sketched), spoken: bool(st.spoken)
     };
+    // Added later: the key a song started in. Older saves have none, and simply go without it.
+    if (KEY_IDS.indexOf(st.startKey) !== -1) s.stats.startKey = st.startKey;
     return s;
   }
 

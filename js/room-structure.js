@@ -30,7 +30,9 @@
     app = a;
     state.sel = null; state.playing = false; state.playIdx = -1;
     guide = UI.guide('timber', { tips: TIPS });
-    guide.say("Howdy, I'm Timber. These blocks are your song's sections. I set up a common order to start: verse, chorus, verse, chorus. Play it, then rebuild it however you like.");
+    var isDefault = song().arrangement.join(',') === 'verse1,chorus,verse2,chorus';
+    guide.say(isDefault ? "Howdy, I'm Timber. These blocks are your song's sections. I set up a common order to start: verse, chorus, verse, chorus. Play it, then rebuild it however you like." :
+      "Howdy, I'm Timber. Here are your song's sections in order. Play it, then change anything you like.");
     shell = app.roomShell('structure', guide);
     refs = {};
     var main = h('div', { class: 'room-main' });
