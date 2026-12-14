@@ -77,12 +77,14 @@ main {
 
 .btn:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 var(--ink); }
 .btn:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
-.btn-primary { background: var(--coral); color: #fff; border-color: var(--coral-dark); box-shadow: 0 3px 0 var(--coral-dark); text-shadow: 0 1px 0 rgba(0, 0, 0, .15); }
+/* Darker coral and teal so white button text passes WCAG AA contrast (4.9:1 and 6.2:1). */
+.btn-primary { background: var(--coral-dark); color: #fff; border-color: #8a2f1a; box-shadow: 0 3px 0 #8a2f1a; text-shadow: 0 1px 0 rgba(0, 0, 0, .15); }
 
-.btn-primary:active:not(:disabled) { box-shadow: 0 1px 0 var(--coral-dark); }
+.btn-primary:active:not(:disabled) { box-shadow: 0 1px 0 #8a2f1a; }
 .btn-play { background: #e8fbf6; border-color: #12796d; box-shadow: 0 3px 0 #12796d; color: #0d5c53; }
 
-.btn-primary.btn-play { background: var(--teal); color: #fff; border-color: #0d6d63; box-shadow: 0 3px 0 #0d6d63; }
+.btn-primary.btn-play { background: #0d6d63; color: #fff; border-color: #084a43; box-shadow: 0 3px 0 #084a43; }
+.btn-primary.btn-play:active:not(:disabled) { box-shadow: 0 1px 0 #084a43; }
 .btn-ghost { background: transparent; box-shadow: none; border-color: rgba(43, 33, 64, .35); }
 .btn-danger { background: #e5484d; border-color: #9b1c21; box-shadow: 0 3px 0 #9b1c21; color: #fff; }
 .btn-danger-ghost { color: #b4232a; border-color: #b4232a; box-shadow: 0 3px 0 #b4232a; }
@@ -445,7 +447,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .melody-context { display: grid; gap: 8px; margin-bottom: 10px; }
 .ctx-lyrics { display: grid; gap: 2px; }
 .ctx-line { margin: 0; font-size: 1.02rem; font-weight: 700; }
-.ctx-label { display: inline-block; font-size: .74rem; text-transform: uppercase; letter-spacing: .06em; color: var(--teal); margin-right: 8px; font-weight: 900; }
+.ctx-label { display: inline-block; font-size: .74rem; text-transform: uppercase; letter-spacing: .06em; color: #0d6d63; margin-right: 8px; font-weight: 900; }
 .ctx-info { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .brush-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
 .brush-label { font-weight: 800; font-size: .88rem; }
@@ -694,8 +696,9 @@ body.motion-reduced .mkey.pressed { transform: none; }
 /* Hover only on devices that really hover, so taps on phones do not leave sticky highlights. */
 @media (hover: hover) {
   .btn:hover { background: #fff6e8; }
-  .btn-primary:hover { background: #ff6a45; }
+  .btn-primary:hover { background: #b03e23; }
   .btn-play:hover { background: #d4f6ec; }
+  .btn-primary.btn-play:hover { background: #0a5c54; }
   .chip:hover { background: #ffefd6; border-color: var(--ink); }
   .room-door:hover { border-color: rgba(255, 255, 255, .9); background: rgba(255, 255, 255, .12); }
   .cell:hover { background: #e9f7ff; }
@@ -746,6 +749,15 @@ button, a, label { -webkit-tap-highlight-color: transparent; }
 .note-name { font-size: .72rem; }
 body.text-large { font-size: 19.5px; }
 body.text-large .roll { grid-template-rows: 28px repeat(12, 36px); }
+
+/* Bigger touch targets on phones and tablets (Apple suggests about 44px). */
+@media (pointer: coarse) {
+  .btn-mini, .link-btn { min-height: 44px; }
+  .btn-mini { min-width: 44px; }
+  /* Room dots: 44px tall to tap; kept a little narrower so all five still fit beside the song title. */
+  .dot-btn { width: 34px; height: 44px; margin-block: -10px; }
+  .roll, body.text-large .roll { grid-template-rows: 28px repeat(12, 40px); }
+}
 body.motion-reduced *, body.motion-reduced *::before, body.motion-reduced *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition: none !important; }
 
 .syl-ref { min-width: 74px; }
