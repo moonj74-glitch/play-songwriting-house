@@ -21,7 +21,10 @@
     hello: 2, sunrise: 2, sunset: 2, cities: 2, city: 2, coffee: 2,
     create: 2, lion: 2, science: 2, cruel: 2, fuel: 2, rhythm: 2, poetry: 3, queue: 1, beautifully: 4, tire: 1,
     riot: 2, giant: 2, diamond: 2, violin: 3, video: 3, period: 3, ruin: 2, trial: 2, dial: 2, denial: 3, quietly: 3,
-    society: 4, anxiety: 4, variety: 4, diary: 3, client: 2, chaos: 2, oasis: 3, museum: 3
+    society: 4, anxiety: 4, variety: 4, diary: 3, client: 2, chaos: 2, oasis: 3, museum: 3,
+    business: 2, anyone: 3, someday: 2, somebody: 3, everybody: 4, lifetime: 2, homesick: 2, loneliness: 3,
+    diet: 2, poet: 2, neon: 2, ideas: 3, realize: 3, theater: 3, violet: 3, liar: 2, via: 2,
+    stereo: 3, rodeo: 3, cameo: 3, created: 3, creation: 3, usual: 3, unusual: 4, actual: 3, anxious: 2
   };
 
   function syllablesInWord(word) {
@@ -29,6 +32,17 @@
     if (!w) return 0;
     if (SYLLABLE_OVERRIDES[w]) return SYLLABLE_OVERRIDES[w];
     if (w.length <= 3) return 1;
+    // Plurals that add a syllable: wish-es, box-es, ros-es, plac-es, chang-es.
+    if (/(?:ch|sh|[sxz])es$/.test(w)) return syllablesInWord(w.slice(0, -2)) + 1;
+    if (/[cg]es$/.test(w)) return syllablesInWord(w.slice(0, -1)) + 1;
+    // cry-ing, fly-ing, stud-y-ing: the y and the -ing are two sounds.
+    if (/ying$/.test(w)) return syllablesInWord(w.slice(0, -3)) + 1;
+    // A silent e before a suffix is not sounded: care-ful, safe-ly, home-less, move-ment.
+    w = w.replace(/([aeiouy][^aeiouy]{1,2})e(ful|fully|ly|less|lessly|ness|ment|ments)$/, '$1$2')
+      // A silent e after a vowel and l: whole, smiles, smiled, rules.
+      .replace(/([aeiouy])l(?:e|es|ed)$/, '$1l')
+      // -cious and -tious are one sound: pre-cious, de-li-cious.
+      .replace(/([ct])ious$/, '$1us');
     // A final -ted or -ded is its own syllable (want-ed, need-ed), so only drop other silent -ed endings.
     var base = w.replace(/(?:[^laeiouy]es|[^laeiouytd]ed|[^laeiouy]e)$/, '').replace(/^y/, '');
     var m = base.match(/[aeiouy]{1,2}/g);
