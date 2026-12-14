@@ -495,11 +495,11 @@
       wavBtn,
       h('button', { type: 'button', class: 'btn', 'data-test': 'export-json', onclick: function () {
         app.flushSave(true);
-        UI.downloadText(S.safeFileStem(s.title) + ' backup.json', S.exportSongs([song()]));
+        UI.downloadText(S.safeFileStem(song().title) + ' backup.json', S.exportSongs([song()]));
         if (!SWH.NO_DOWNLOADS) UI.toast('Backup file created. You can import it from the Song Shelf.');
       } }, SWH.NO_DOWNLOADS ? 'Copy backup (.json)' : 'Download backup (.json)'),
       h('button', { type: 'button', class: 'btn', 'data-test': 'export-txt', onclick: function () {
-        UI.downloadText(S.safeFileStem(s.title) + ' lyric sheet.txt', S.songToText(song()), 'text/plain');
+        UI.downloadText(S.safeFileStem(song().title) + ' lyric sheet.txt', S.songToText(song()), 'text/plain');
       } }, SWH.NO_DOWNLOADS ? 'Show lyric sheet (.txt)' : 'Download lyric sheet (.txt)'),
       h('button', { type: 'button', class: 'btn', 'data-test': 'copy-txt', onclick: function () {
         UI.copyText(S.songToText(song())).then(function (ok) { UI.toast(ok ? 'Lyric sheet copied.' : 'Copy did not work here. Try the lyric sheet button.'); });

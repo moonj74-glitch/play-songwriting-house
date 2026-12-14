@@ -948,6 +948,8 @@
       fileInput.addEventListener('change', function () {
         var f = fileInput.files && fileInput.files[0];
         if (!f) return;
+        // A real backup is small; a big wrong file could freeze a phone tab while it is read.
+        if (f.size > 2 * 1024 * 1024) { UI.toast('That file is too big to be a Songwriting House backup.', 'warn'); fileInput.value = ''; return; }
         var reader = new FileReader();
         reader.onload = function () { self.importBackup(String(reader.result)); fileInput.value = ''; };
         reader.readAsText(f);
@@ -979,7 +981,7 @@
             S.roomUnlocked(s, 'studio') ? h('button', { type: 'button', class: 'btn btn-small', 'data-test': 'remix-song', 'aria-label': 'Remix: make a copy of "' + s.title + '" to change, and compare it with the original', onclick: function () {
               var copy = S.duplicateSong(s);
               copy.title = (s.title + ' (remix)').slice(0, 80);
-              self.lib.save(copy);
+              if (!self.lib.save(copy)) { UI.toast('Could not save the copy. Your device storage may be full.', 'warn'); return; }
               // shortcut: the remix-to-original link lives only for this visit, so the save format stays the same
               (self.remixOf = self.remixOf || {})[copy.id] = s.id;
               if (self.openSong(copy.id)) { UI.toast('Made "' + copy.title + '". The original stays exactly as it was.', 'good'); self.go('room/studio'); }
@@ -998,7 +1000,7 @@
             } }, 'Rename'),
             h('button', { type: 'button', class: 'btn btn-small', onclick: function () {
               var copy = S.duplicateSong(s);
-              self.lib.save(copy);
+              if (!self.lib.save(copy)) { UI.toast('Could not save the copy. Your device storage may be full.', 'warn'); return; }
               UI.toast('Made a copy: "' + copy.title + '".');
               self.mount('shelf');
             } }, 'Duplicate'),
