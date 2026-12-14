@@ -258,7 +258,6 @@
 
   /* ---------------- Sing-along stage: big lyrics for actually singing ---------------- */
   var stageEl = null;
-  function stageKey(e) { if (e.key === 'Escape') { e.preventDefault(); closeStage(); } }
   function openStage() {
     closeStage();
     var prev = document.activeElement;
@@ -282,8 +281,9 @@
       h('div', { class: 'sing-middle' }, chord, cur, next),
       band, bar, h('div', { class: 'sing-controls' }, playBtn, closeBtn));
     document.body.appendChild(ov);
-    document.addEventListener('keydown', stageKey, true);
-    stageEl = { ov: ov, cur: cur, next: next, chord: chord, sect: sect, fill: fill, play: playBtn, key: null, prev: prev, band: members, beat: -1 };
+    // Keep Tab inside the stage and let Escape close it (shared with the other dialogs).
+    var trap = UI.trapFocus(ov, { onEscape: closeStage });
+    stageEl = { trap: trap, ov: ov, cur: cur, next: next, chord: chord, sect: sect, fill: fill, play: playBtn, key: null, prev: prev, band: members, beat: -1 };
     updateStage(null, state.beat || 0, -1);
     playBtn.focus();
   }
@@ -291,7 +291,7 @@
     if (!stageEl) return;
     var prev = stageEl.prev;
     stageEl.ov.remove();
-    document.removeEventListener('keydown', stageKey, true);
+    stageEl.trap.release();
     stageEl = null;
     if (prev && document.body.contains(prev)) { try { prev.focus(); } catch (e) { /* ignore */ } }
   }
