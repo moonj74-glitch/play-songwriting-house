@@ -61,8 +61,13 @@
     app.refreshProps(shell, 'structure');
   }
 
+  /* Building a valid order here counts as the room's work, the same as pressing Play or Next,
+     so leaving through the House button does not keep the Studio locked. */
   function setArrangement(arr, label) {
-    app.commit(function (s) { s.arrangement = arr.slice(0, M.MAX_BLOCKS); }, { undo: label });
+    app.commit(function (s) {
+      s.arrangement = arr.slice(0, M.MAX_BLOCKS);
+      if (app.structureValid()) s.flags.structureOK = true;
+    }, { undo: label });
   }
 
   /* ---------------- Timeline ---------------- */

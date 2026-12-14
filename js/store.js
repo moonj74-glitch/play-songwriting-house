@@ -287,17 +287,23 @@
         }
         return ok;
       },
+      /* Returns true when written, false when it could not be saved, and 'same' when the shelf
+         already holds exactly this song (same id, nothing in it different), so nothing was written. */
       importSong: function (song) {
-        var copy = cloneSong(song);
-        return update(function (map) {
-          // Another tab may have added this ID since the shelf was rendered.
+        var copy = cloneSong(song), same = false;
+        var ok = update(function (map) {
           if (Object.prototype.hasOwnProperty.call(map, copy.id)) {
+            // Only a true duplicate is skipped. Any difference at all keeps both songs.
+            var there = normalizeSong(map[copy.id]);
+            if (there && JSON.stringify(there) === JSON.stringify(copy)) { same = true; return false; }
+            // Another tab may have added this ID since the shelf was rendered.
             do { copy.id = uid(); } while (Object.prototype.hasOwnProperty.call(map, copy.id));
             var suffix = ' (imported)';
             copy.title = copy.title.slice(0, 80 - suffix.length) + suffix;
           }
           map[copy.id] = copy;
         });
+        return same ? 'same' : ok;
       },
       remove: function (id) {
         return update(function (map) { delete map[id]; });

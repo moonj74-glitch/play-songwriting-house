@@ -300,21 +300,23 @@
       return ok;
     },
     saveProfile: function () { this.lib.saveProfile(this.profile); },
+    /* In a tab where the browser keeps nothing (private browsing, storage blocked), the song goes on
+       this tab's shelf: it still counts as saved so the tour can finish, and the toast says where it is. */
     saveToShelf: function () {
       var before = this.song.flags.saved, temporary = this.lib.temporary();
-      if (!temporary) this.song.flags.saved = true;
+      this.song.flags.saved = true;
       this.song.updatedAt = Date.now();
       var ok = this.flushSave(true);
       if (!ok) this.song.flags.saved = before;
-      if (ok && !temporary) {
+      if (ok) {
         S.advanceReached(this.song);
         this.checkStamps();
         this.updateTopbar();
         this.checkTutorial();
-        UI.toast('Saved "' + this.song.title + '" to your Song Shelf on this device.', 'good');
-      } else if (temporary) UI.toast('This song is in this tab only. Download a backup to keep a copy.', 'warn');
-      else if (this.lib.lastSaveError !== 'deleted') UI.toast('This browser would not save. Use "Download backup" to keep a copy.', 'warn');
-      return ok && !temporary;
+        if (temporary) UI.toast('This song is in this tab only. Download a backup to keep a copy.', 'warn');
+        else UI.toast('Saved "' + this.song.title + '" to your Song Shelf on this device.', 'good');
+      } else if (this.lib.lastSaveError !== 'deleted') UI.toast('This browser would not save. Use "Download backup" to keep a copy.', 'warn');
+      return ok;
     },
 
     checkStamps: function () {
@@ -347,8 +349,10 @@
       // Check after this moment, so a song that is just starting is seen as playing.
       // If the device's audio clock stops moving (some web views, a stalled tab), don't wait forever:
       // after 5 seconds with no progress, or with sound paused, show the celebration anyway.
-      var lastBeat = null, stuckSince = 0;
+      // It also waits while a dialog is open (the sing-along stage, a question), so it never opens on top of one.
+      var lastBeat = null, stuckSince = 0, title = this.song.title;
       setTimeout(function waitForQuiet() {
+        if (document.querySelector('[aria-modal="true"]')) { stuckSince = 0; setTimeout(waitForQuiet, 400); return; }
         if (A.isPlaying()) {
           var beat = A.currentBeat(), now = Date.now();
           if (A.state() !== 'running' || beat === lastBeat) { if (!stuckSince) stuckSince = now; }
@@ -356,18 +360,18 @@
           lastBeat = beat;
           if (!stuckSince || now - stuckSince < 5000) { setTimeout(waitForQuiet, 400); return; }
         }
-        self.celebrate();
+        self.celebrate(title);
       }, 300);
       if (this.currentGuide) this.currentGuide.say('Your first song is saved and complete. Listen all the way through, then something new opens up.');
     },
 
-    celebrate: function () {
+    celebrate: function (title) {
       var self = this;
       UI.confetti();
       UI.modal({
         title: 'You wrote a song!', character: 'echo', className: 'modal--celebrate',
         body: [
-          h('p', null, '"' + this.song.title + '" is on your Song Shelf, with your words, your melody, your chords and your arrangement.'),
+          h('p', null, '"' + (title || this.song.title) + '" is on your Song Shelf, with your words, your melody, your chords and your arrangement.'),
           h('p', null, h('strong', null, 'Free Write is unlocked. '), 'From now on you can start songs that open every room at once, in any order. The guided tour is always there too.')
         ],
         actions: [
@@ -388,8 +392,13 @@
       this.resetHistory();
       this.profile.songsStarted++;
       this.profile.currentSongId = s.id;
-      this.dirty = true;
-      this.flushSave(true);
+      // A plain blank song waits in memory until its first change, so pressing New song and leaving
+      // does not leave empty "Untitled Song" records on the shelf. Its first change saves it as usual.
+      // Songs with a starting idea (a spark) and any storage trouble keep the old save-at-once path.
+      var lib = this.lib, wait = !extra && lib.available() && !lib.temporary() && !lib.health().blocked;
+      this.dirty = !wait;
+      if (wait) { clearTimeout(this.saveTimer); this.setSaveStatus('saved'); }
+      else this.flushSave(true);
       this.checkStamps();
       UI.toast((s.mode === 'free' ? 'New Free Write song started.' : 'New song started.') + ' Your other songs are safe on the shelf.');
       return s;
@@ -1095,13 +1104,15 @@
       var res = S.importText(text);
       if (!res.songs.length) { UI.toast(res.errors[0] || 'Nothing to import.', 'warn'); return 0; }
       var self = this;
-      var written = 0;
+      var written = 0, same = 0;
       res.songs.forEach(function (s) {
-        if (self.lib.importSong(s)) written++;
+        var r = self.lib.importSong(s);
+        if (r === 'same') same++; else if (r) written++;
       });
-      var failed = res.songs.length - written;
-      UI.toast('Imported ' + written + (written === 1 ? ' song' : ' songs') +
-        (this.lib.temporary() ? ' into this tab only.' : '.') +
+      var failed = res.songs.length - written - same;
+      UI.toast((written || !same ? 'Imported ' + written + (written === 1 ? ' song' : ' songs') +
+        (this.lib.temporary() ? ' into this tab only.' : '.') : '') +
+        (same ? (written ? ' ' : '') + (same === 1 ? '1 song was' : same + ' songs were') + ' already on your shelf, so ' + (same === 1 ? 'it was' : 'they were') + ' skipped.' : '') +
         (failed ? ' ' + failed + ' could not be saved.' : '') +
         (res.errors.length ? ' ' + res.errors.length + ' could not be read.' : ''), failed || this.lib.temporary() ? 'warn' : 'good');
       this.checkStamps();
