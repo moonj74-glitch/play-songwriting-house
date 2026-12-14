@@ -367,13 +367,21 @@
     bus.connect(master);
     var parts = makeParts(c, bus, opts.mix || rendered.mix);
     var t0 = c.currentTime + 0.08;
-    var kinds = {}, count = 0;
+    var kinds = {}, count = 0, held = [];
     var queue = rendered.events.filter(function (ev) {
-      if (ev.beat < from - 1e-6) return false;
+      if (ev.beat < from - 1e-6) {
+        // Starting partway through: a note or chord still sounding at the start point plays its remaining part.
+        if (ev.dur && ev.kind !== 'drum' && ev.beat + ev.dur > from + 1e-6) held.push(Object.assign({}, ev, { beat: from, dur: ev.beat + ev.dur - from }));
+        return false;
+      }
       kinds[ev.kind] = (kinds[ev.kind] || 0) + 1;
       count++;
       return true;
     });
+    if (held.length) {
+      held.forEach(function (ev) { kinds[ev.kind] = (kinds[ev.kind] || 0) + 1; count++; });
+      queue = held.concat(queue); // still in time order: every held event starts at the start point
+    }
     stats.plays++;
     stats.lastEventCount = count;
     stats.lastTotalBeats = rendered.totalBeats;

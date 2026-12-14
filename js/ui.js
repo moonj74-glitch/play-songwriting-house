@@ -204,6 +204,10 @@
     return { el: el, say: say, setTips: function (t) { tips = t; tipIndex = 0; }, hasActions: function () { return acts.children.length > 0; } };
   }
 
+  /* SWH.NO_DOWNLOADS: nothing in this game sets it. A page that embeds the game where file downloads
+     are blocked (for example a sandboxed frame) can set window.SWH = { NO_DOWNLOADS: true } before the
+     scripts load. Then backups and lyric sheets open as text to copy, and the WAV button is replaced by
+     a short note. Left unset, downloads work normally. */
   function downloadText(filename, text, mime) {
     if (SWH.NO_DOWNLOADS) { showTextBox(filename, text); return; }
     var blob = new Blob([text], { type: mime || 'application/json' });

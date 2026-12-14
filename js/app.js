@@ -45,6 +45,7 @@
 
       var self = this;
       window.addEventListener('hashchange', function () { self.route(); });
+      document.addEventListener('keydown', function (e) { self.spaceKey(e); });
       document.addEventListener('visibilitychange', function () { if (document.hidden) { self.flushSave(); A.stop(); } });
       window.addEventListener('pagehide', function () { self.flushSave(); });
       this.buildTopbar();
@@ -98,6 +99,22 @@
           UI.showTextBox('Songwriting House kept data.json', text, 'This is the exact data that could not be read. Copy it and keep it somewhere safe, for example in a note.');
         } }]
       });
+    },
+
+    /* Space in a room plays the room's main Play button, or stops what is playing. It only acts when focus
+       is not on something that uses Space itself (a field, button, link, grid or other control) and no
+       dialog is open. */
+    spaceKey: function (e) {
+      if (e.key !== ' ' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || this.view !== 'room') return;
+      var t = e.target;
+      if (t && t.closest && t.closest('input, textarea, select, button, a, label, summary, [contenteditable], [role="button"], [role="tab"], [role="radio"], [role="checkbox"], [role="slider"], [role="grid"], [role="gridcell"], [role="listbox"], [role="option"], [role="menuitem"], [role="switch"], .roll')) return;
+      if (document.querySelector('[aria-modal="true"]')) return;
+      if (A.isPlaying()) { e.preventDefault(); A.stop(); return; }
+      var main = document.getElementById('main');
+      var btn = main && ['studio-play', 'play-arrangement', 'play-both', 'play-melody'].map(function (id) {
+        return main.querySelector('[data-test="' + id + '"]');
+      }).filter(function (b) { return b && !b.disabled; })[0];
+      if (btn) { e.preventDefault(); btn.click(); }
     },
 
     /* ---------------- Routing ---------------- */
@@ -695,7 +712,8 @@
           hasSong ? h('button', { type: 'button', class: 'btn btn-primary btn-big', 'data-test': 'continue', onclick: function () { self.enter(); } }, 'Continue "' + this.song.title + '"') :
             h('button', { type: 'button', class: 'btn btn-primary btn-big', 'data-test': 'step-inside', onclick: function () { self.enter(); } }, 'Step inside'),
           hasSong ? h('button', { type: 'button', class: 'btn', onclick: function () { self.go('shelf'); } }, 'My Songs (' + this.lib.count() + ')') : null),
-        h('p', { class: 'title-hint' }, 'Turn your sound on. On iPhone, also check the silent switch and volume.'),
+        h('p', { class: 'title-hint' }, 'Turn your sound on. On iPhone, also check the silent switch and volume. ',
+          h('button', { type: 'button', class: 'btn btn-small btn-play', 'data-test': 'test-sound', onclick: function () { A.previewChord('C', 'piano', 'C'); } }, UI.icon('play'), ' Test sound')),
         h('p', { class: 'title-version' }, 'Version ' + VERSION + ' · Songs are saved in this browser, on this device.'));
       var art = h('div', { class: 'title-art' });
       art.innerHTML = SWH.House.svg(this.song, this.profile, this.lib.count());
@@ -788,6 +806,7 @@
             h('li', null, 'Songs save automatically on this device. Use Download backup in the Studio to keep a copy somewhere else.'),
             h('li', null, 'No sound? Turn the volume up, check the silent switch on iPhone, and tap a play button once.'),
             h('li', null, 'Talk to any character (tap their picture) for tips.'),
+            h('li', null, 'Keyboard: in a room, Space plays or stops the song when you are not typing or on a button.'),
             h('li', null, 'Keyboard: the melody grid is one stop. Arrow keys move around it and Enter adds a note. On a selected note, arrows move it, plus and minus change its length, Delete removes it and Escape goes back to the grid.'))
         ]
       });
