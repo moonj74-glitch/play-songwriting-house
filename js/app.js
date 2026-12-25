@@ -2,8 +2,11 @@
 (function () {
   'use strict';
   var SWH = window.SWH, M = SWH.Music, S = SWH.Store, A = SWH.Audio, UI = SWH.UI, h = UI.h;
-  var VERSION = '1.0.0';
-  var UNDO_PART = { melody: 'melody', chords: 'chords', structure: 'arrangement' };
+  var VERSION = '1.0.4';
+  var UNDO_PART = { lyrics: 'lyrics', melody: 'melody', chords: 'chords', structure: 'arrangement' };
+  // Song fields each undo part restores. Lyric undo also restores scrap paper, so a line moved to scraps comes back once.
+  var UNDO_FIELDS = { lyrics: ['lyrics', 'scraps'] };
+  function undoFields(part) { return UNDO_FIELDS[part] || [part]; }
 
   var ROOMS = [
     { id: 'lyrics', name: 'Lyric Workshop', place: "Quill's Library", char: 'quill', where: 'upstairs on the left',
@@ -34,9 +37,11 @@
       try { storage = window.localStorage; } catch (e) { storage = null; }
       this.lib = S.makeLibrary(storage);
       this.profile = this.lib.loadProfile();
+      this.tidyLater();
+      this.lib.onNotes = function () { App.tidyLater(); };
       var id = this.profile.currentSongId;
       this.song = (id && this.lib.get(id)) || null;
-      if (!this.song && this.lib.count()) this.song = this.lib.list()[0];
+      if (!this.song && this.lib.count()) this.song = this.lib.get(this.lib.list()[0].id);
       this.songWasStored = !!this.song;
       this.applySettings();
 
@@ -45,8 +50,14 @@
 
       var self = this;
       window.addEventListener('hashchange', function () { self.route(); });
+      document.addEventListener('keydown', function (e) { self.spaceKey(e); });
       document.addEventListener('visibilitychange', function () { if (document.hidden) { self.flushSave(); A.stop(); } });
       window.addEventListener('pagehide', function () { self.flushSave(); });
+      // Closing or reloading would lose work that exists only in this tab: let the browser ask first.
+      window.addEventListener('beforeunload', function (e) {
+        self.flushSave();
+        if (self.draftRejected() || self.lib.hasUnsaved()) { e.preventDefault(); e.returnValue = ''; }
+      });
       this.buildTopbar();
       this.route();
       if (!this.lib.available() || this.lib.temporary()) {
@@ -61,15 +72,19 @@
 
     /* Another tab changed the saved songs. Never silently lose either version. */
     onOtherTab: function () {
-      var before = this.song ? this.lib.seen(this.song.id) : null;
-      this.lib.reload();
+      var before = this.song ? this.lib.basis(this.song) : undefined;
+      this.reportCrossing(this.lib.sync());
       var other = this.song ? this.lib.peek(this.song.id) : null;
-      // "changed since we last saw it", not "newer": after a clash both tabs settle on what storage holds
-      if (!other && this.songWasStored && before !== undefined && !this.lib.has(this.song.id)) {
+      // A future-version song is kept as raw data, never interpreted or overwritten.
+      if (this.song && this.lib.isFuture(this.song.id)) {
+        this.setSaveStatus('error');
+        UI.toast('This song was saved by a newer version. Download your current work as a backup before updating.', 'warn');
+      } else if (this.song && !other && this.songWasStored && before !== undefined && !(this.song.id in this.lib.damaged())) {
+        var told = this.saveState === 'deleted';
         this.setSaveStatus('deleted');
-        UI.toast('This song was deleted in another tab. Download a backup to keep the work in this tab.', 'warn');
+        if (!told) UI.toast('This song was deleted in another tab. Download a backup to keep the work in this tab.', 'warn');
       }
-      if (other && other.updatedAt !== before) {
+      if (other && this.lib.basis(other) !== before) {
         if (!this.dirty) {
           A.stop();
           this.song = other;
@@ -78,12 +93,29 @@
           if (this.view !== 'shelf') this.refreshView();
           UI.toast('Updated with changes made in another tab.');
         } else {
-          var copy = S.duplicateSong(other);
-          copy.title = (other.title + ' (other tab)').slice(0, 80);
-          if (this.lib.save(copy)) UI.toast('"' + other.title + '" was also changed in another tab. That version is saved on your Song Shelf as "' + copy.title + '".', 'warn');
+          // Commit both versions in one library write. A failed write retains the old baseline for retry.
+          this.flushSave();
         }
       }
+      // The other tab may have made room.
+      if (this.dirty && this.song && this.lib.problem(this.song.id) === 'full') this.flushSave();
+      else if (this.lib.hasUnsaved()) this.retryUnsaved();
       if (this.view === 'shelf') this.mount('shelf');
+    },
+    /* Clear the library's short-lived safety notes once they have done their job. */
+    tidyLater: function () {
+      var self = this;
+      clearTimeout(this.tidyTimer);
+      this.tidyTimer = setTimeout(function () { if (self.lib.tidy()) self.tidyLater(); }, S.NOTE_MS + 500);
+    },
+    reportCrossing: function (crossed) {
+      crossed.kept.forEach(function (kept) { UI.toast('Two tabs saved this song at the same moment. Both versions are on your Song Shelf: look for "' + kept.title + '".', 'warn'); });
+      crossed.revived.forEach(function (title) { UI.toast('"' + title + '" is back on your Song Shelf, because another tab saved at the moment you deleted it. Delete it again if you still want it gone.', 'warn'); });
+    },
+    /* Songs that storage refused earlier: try them again, and say so if another tab's version was kept beside one. */
+    retryUnsaved: function () {
+      this.lib.retryUnsaved();
+      this.lib.retryKept.forEach(function (kept) { UI.toast('A waiting song is saved now. Another tab had changed it too, so that version is on your Song Shelf as "' + kept.title + '".', 'warn'); });
     },
     showSetAside: function (keys) {
       var self = this;
@@ -100,6 +132,22 @@
       });
     },
 
+    /* Space in a room plays the room's main Play button, or stops what is playing. It only acts when focus
+       is not on something that uses Space itself (a field, button, link, grid or other control) and no
+       dialog is open. */
+    spaceKey: function (e) {
+      if (e.key !== ' ' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || this.view !== 'room') return;
+      var t = e.target;
+      if (t && t.closest && t.closest('input, textarea, select, button, a, label, summary, [contenteditable], [role="button"], [role="tab"], [role="radio"], [role="checkbox"], [role="slider"], [role="grid"], [role="gridcell"], [role="listbox"], [role="option"], [role="menuitem"], [role="switch"], .roll')) return;
+      if (document.querySelector('[aria-modal="true"]')) return;
+      if (A.isPlaying()) { e.preventDefault(); A.stop(); return; }
+      var main = document.getElementById('main');
+      var btn = main && ['studio-play', 'play-arrangement', 'play-both', 'play-melody'].map(function (id) {
+        return main.querySelector('[data-test="' + id + '"]');
+      }).filter(function (b) { return b && !b.disabled; })[0];
+      if (btn) { e.preventDefault(); btn.click(); }
+    },
+
     /* ---------------- Routing ---------------- */
     /* Addresses are plain names (#house, #shelf, #lyrics ...) so they work
        everywhere, including hosts that only pass simple #names. The older
@@ -114,7 +162,7 @@
       var parts = hash.split('/');
       var view = parts[0] || 'title';
       if (this.roomInfo(view)) { parts = ['room', view]; view = 'room'; }
-      if (view !== 'title' && !this.song) { this.mount('title'); return; }
+      if (view !== 'title' && view !== 'shelf' && !this.song) { this.mount('title'); return; }
       if (view === 'room') {
         var room = parts[1];
         if (!this.roomInfo(room)) { this.go('house'); return; }
@@ -143,9 +191,14 @@
       else if (view === 'room') {
         var mod = SWH.Rooms[room];
         this.roomModule = mod;
-        var talk = this.crossTalk(room);
-        mod.mount(main, this);
-        if (talk && this.currentGuide) this.currentGuide.say(talk.msg, talk.actions);
+        try {
+          var talk = this.crossTalk(room);
+          mod.mount(main, this);
+          if (talk && this.currentGuide) this.currentGuide.say(talk.msg, talk.actions);
+        } catch (err) {
+          console.error(err);
+          this.roomSnag(main, mod, room);
+        }
       }
       this.updateTopbar();
       window.scrollTo(0, 0);
@@ -153,6 +206,20 @@
       // leave focus alone when the mount opened a dialog (a Concert opens the sing-along stage)
       if (heading && view !== 'title' && !document.querySelector('[aria-modal="true"]')) { heading.setAttribute('tabindex', '-1'); try { heading.focus({ preventScroll: true }); } catch (e) { heading.focus(); } }
       document.title = (view === 'room' ? this.roomInfo(room).name + ' · ' : view === 'shelf' ? 'Song Shelf · ' : '') + 'Songwriting House';
+    },
+    /* A room failed to open: never leave a half-built screen. The song is saved first. */
+    roomSnag: function (main, mod, room) {
+      var self = this, info = this.roomInfo(room);
+      if (mod && mod.unmount) { try { mod.unmount(); } catch (e) { /* ignore */ } }
+      this.roomModule = null;
+      this.currentGuide = null;
+      this.flushSave();
+      UI.clear(main);
+      main.appendChild(h('section', { class: 'panel room-snag', 'data-test': 'room-snag' },
+        h('h1', null, 'This room hit a snag'),
+        h('p', null, 'Something went wrong while opening the ' + (info ? info.name : 'room') + '. Your song is safe.'),
+        h('div', { class: 'stack' },
+          h('button', { type: 'button', class: 'btn btn-primary', 'data-test': 'snag-house', onclick: function () { self.go('house'); } }, 'Back to the house'))));
     },
     refreshView: function () {
       if (this.view === 'room') this.mount('room', this.room);
@@ -188,8 +255,9 @@
     },
     /*
      * Undo is per room and restores only that room's part of the song
-     * (melody, chords or arrangement). Lyrics, title, key, sounds and
-     * other rooms' work are never rolled back by an undo.
+     * (lyric lines with scrap paper, melody, chords or arrangement). Title, key,
+     * topic, sounds and other rooms' work are never rolled back by an undo.
+     * History lives in memory only; it is never saved.
      */
     undoPart: function () { return UNDO_PART[this.room] || null; },
     hist: function (part) { return this.history[part] || (this.history[part] = { undo: [], redo: [] }); },
@@ -198,18 +266,20 @@
       part = part || this.undoPart();
       if (!part || !this.song) return;
       var hs = this.hist(part);
-      hs.undo.push({ label: label, part: part, json: JSON.stringify(this.song[part]) });
+      hs.undo.push({ label: label, part: part, json: this.snapPart(part) });
       if (hs.undo.length > 40) hs.undo.shift();
       hs.redo = [];
     },
     canUndo: function () { var p = this.undoPart(); return !!p && this.hist(p).undo.length > 0; },
     canRedo: function () { var p = this.undoPart(); return !!p && this.hist(p).redo.length > 0; },
     undoLabel: function () { var p = this.undoPart(), u = p ? this.hist(p).undo : []; return u.length ? u[u.length - 1].label : ''; },
+    snapPart: function (part) { var s = this.song; return JSON.stringify(undoFields(part).map(function (f) { return s[f]; })); },
     applyPart: function (entry) {
-      var temp = JSON.parse(JSON.stringify(this.song));
-      temp[entry.part] = JSON.parse(entry.json);
+      var temp = JSON.parse(JSON.stringify(this.song)), vals = JSON.parse(entry.json), self = this;
+      var fields = undoFields(entry.part);
+      fields.forEach(function (f, i) { temp[f] = vals[i]; });
       var fixed = S.normalizeSong(temp);
-      this.song[entry.part] = fixed[entry.part];
+      fields.forEach(function (f) { self.song[f] = fixed[f]; });
       this.song.updatedAt = Date.now();
       S.advanceReached(this.song);
       this.scheduleSave();
@@ -220,7 +290,7 @@
       if (!p) return;
       var hs = this.hist(p), entry = hs.undo.pop();
       if (!entry) return;
-      hs.redo.push({ label: entry.label, part: p, json: JSON.stringify(this.song[p]) });
+      hs.redo.push({ label: entry.label, part: p, json: this.snapPart(p) });
       this.applyPart(entry);
       UI.toast('Undid: ' + entry.label);
     },
@@ -229,7 +299,7 @@
       if (!p) return;
       var hs = this.hist(p), entry = hs.redo.pop();
       if (!entry) return;
-      hs.undo.push({ label: entry.label, part: p, json: JSON.stringify(this.song[p]) });
+      hs.undo.push({ label: entry.label, part: p, json: this.snapPart(p) });
       this.applyPart(entry);
       UI.toast('Redid: ' + entry.label);
     },
@@ -275,27 +345,33 @@
       if (!ok && !this.warnedSaveFail && this.lib.available()) {
         this.warnedSaveFail = true;
         UI.toast(deleted ? 'This song was deleted in another tab. Download a backup to keep the work in this tab.' :
+          this.lib.lastSaveError === 'future' ? 'This song was saved by a newer version. Your edits could not replace it. Download a backup to keep your work.' :
           'Your latest changes could not be saved on this device. Use "Download backup" in the Studio to keep your song.', 'warn');
       }
-      if (ok) this.warnedSaveFail = false;
+      if (ok) {
+        this.warnedSaveFail = false;
+        if (this.lib.hasUnsaved()) this.retryUnsaved(); // storage is accepting writes again
+      }
       return ok;
     },
     saveProfile: function () { this.lib.saveProfile(this.profile); },
+    /* In a tab where the browser keeps nothing (private browsing, storage blocked), the song goes on
+       this tab's shelf: it still counts as saved so the tour can finish, and the toast says where it is. */
     saveToShelf: function () {
       var before = this.song.flags.saved, temporary = this.lib.temporary();
-      if (!temporary) this.song.flags.saved = true;
+      this.song.flags.saved = true;
       this.song.updatedAt = Date.now();
       var ok = this.flushSave(true);
       if (!ok) this.song.flags.saved = before;
-      if (ok && !temporary) {
+      if (ok) {
         S.advanceReached(this.song);
         this.checkStamps();
         this.updateTopbar();
         this.checkTutorial();
-        UI.toast('Saved "' + this.song.title + '" to your Song Shelf on this device.', 'good');
-      } else if (temporary) UI.toast('This song is in this tab only. Download a backup to keep a copy.', 'warn');
-      else if (this.lib.lastSaveError !== 'deleted') UI.toast('This browser would not save. Use "Download backup" to keep a copy.', 'warn');
-      return ok && !temporary;
+        if (temporary) UI.toast('This song is in this tab only. Download a backup to keep a copy.', 'warn');
+        else UI.toast('Saved "' + this.song.title + '" to your Song Shelf on this device.', 'good');
+      } else if (this.lib.lastSaveError !== 'deleted') UI.toast('This browser would not save. Use "Download backup" to keep a copy.', 'warn');
+      return ok;
     },
 
     checkStamps: function () {
@@ -326,42 +402,94 @@
       this.flushSave(true);
       var self = this;
       // Check after this moment, so a song that is just starting is seen as playing.
+      // If the device's audio clock stops moving (some web views, a stalled tab), don't wait forever:
+      // after 5 seconds with no progress, or with sound paused, show the celebration anyway.
+      // It also waits while a dialog is open (the sing-along stage, a question), so it never opens on top of one.
+      var lastBeat = null, stuckSince = 0, title = this.song.title;
       setTimeout(function waitForQuiet() {
-        if (A.isPlaying()) { setTimeout(waitForQuiet, 400); return; }
-        self.celebrate();
+        if (document.querySelector('[aria-modal="true"]')) { stuckSince = 0; setTimeout(waitForQuiet, 400); return; }
+        if (A.isPlaying()) {
+          var beat = A.currentBeat(), now = Date.now();
+          if (A.state() !== 'running' || beat === lastBeat) { if (!stuckSince) stuckSince = now; }
+          else stuckSince = 0;
+          lastBeat = beat;
+          if (!stuckSince || now - stuckSince < 5000) { setTimeout(waitForQuiet, 400); return; }
+        }
+        self.celebrate(title);
       }, 300);
       if (this.currentGuide) this.currentGuide.say('Your first song is saved and complete. Listen all the way through, then something new opens up.');
     },
 
-    celebrate: function () {
+    celebrate: function (title) {
       var self = this;
       UI.confetti();
       UI.modal({
         title: 'You wrote a song!', character: 'echo', className: 'modal--celebrate',
         body: [
-          h('p', null, '"' + this.song.title + '" is on your Song Shelf, with your words, your melody, your chords and your arrangement.'),
+          h('p', null, '"' + (title || this.song.title) + '" is on your Song Shelf, with your words, your melody, your chords and your arrangement.'),
           h('p', null, h('strong', null, 'Free Write is unlocked. '), 'From now on you can start songs that open every room at once, in any order. The guided tour is always there too.')
         ],
         actions: [
           { label: 'Keep working on this song' },
           { label: 'Back to the house', onClick: function () { self.go('house'); } },
-          { label: 'Start a Free Write song', primary: true, test: 'celebrate-freewrite', onClick: function () { self.newSong('free'); self.go('house'); } }
+          { label: 'Start a Free Write song', primary: true, test: 'celebrate-freewrite', onClick: function () { self.leaveSong(function () { self.newSong('free'); self.go('house'); }); } }
         ]
       });
     },
 
     /* ---------------- Songs ---------------- */
+    /* Edits storage refused (song deleted elsewhere, or saved by a newer version) exist only in this editor. */
+    draftRejected: function () {
+      var problem = this.song && this.dirty ? this.lib.problem(this.song.id) : null;
+      return problem === 'deleted' || problem === 'future';
+    },
+    /* Run an action that replaces the open song, unless that would drop rejected edits: then ask first. */
+    leaveSong: function (action) {
+      if (!this.song || this.flushSave() || !this.draftRejected()) { action(); return; }
+      var self = this, song = this.song;
+      UI.modal({
+        title: 'Your latest changes are not saved', character: 'maple', className: 'modal--draft',
+        body: [h('p', null, '"' + song.title + '" ' + (this.lib.problem(song.id) === 'future' ? 'was saved by a newer version of Songwriting House' : 'was deleted in another tab') +
+          ', so your latest changes could not be saved on this device. They are still here in this song.'),
+          h('p', null, 'Save them as a new song, or download a backup that you can import later from the Song Shelf.')],
+        actions: [
+          { label: 'Save as a new song', primary: true, test: 'draft-copy', onClick: function () {
+            var copy = self.lib.keepAsNew(song.id);
+            if (!copy) { UI.toast('The new song could not be saved on this device. Download a backup instead.', 'warn'); return true; }
+            UI.toast('Saved your changes as "' + copy.title + '".', 'good');
+            if (self.song === song) self.dirty = false;
+            action();
+          } },
+          { label: 'Download backup', test: 'draft-backup', onClick: function () {
+            UI.downloadText(S.safeFileStem(song.title) + ' backup.json', S.exportSongs([song]));
+            return true;
+          } },
+          { label: 'Stay with this song', test: 'draft-stay' },
+          { label: 'Discard my changes', danger: true, test: 'draft-discard', onClick: function () {
+            self.lib.discardUnsaved(song.id);
+            if (self.song === song) self.dirty = false;
+            action();
+          } }
+        ]
+      });
+    },
     newSong: function (mode, extra) {
       A.stop();
       if (this.song) this.flushSave();
+      if (this.draftRejected()) return null; // callers go through leaveSong; never drop the edits silently
       var s = S.createSong(Object.assign({}, extra || {}, { mode: mode === 'free' && this.profile.tutorialDone ? 'free' : 'guided' }));
       this.song = s;
       this.songWasStored = false;
       this.resetHistory();
       this.profile.songsStarted++;
       this.profile.currentSongId = s.id;
-      this.dirty = true;
-      this.flushSave(true);
+      // A plain blank song waits in memory until its first change, so pressing New song and leaving
+      // does not leave empty "Untitled Song" records on the shelf. Its first change saves it as usual.
+      // Songs with a starting idea (a spark) and any storage trouble keep the old save-at-once path.
+      var lib = this.lib, wait = !extra && lib.available() && !lib.temporary() && !lib.health().blocked;
+      this.dirty = !wait;
+      if (wait) { clearTimeout(this.saveTimer); this.setSaveStatus('saved'); }
+      else this.flushSave(true);
       this.checkStamps();
       UI.toast((s.mode === 'free' ? 'New Free Write song started.' : 'New song started.') + ' Your other songs are safe on the shelf.');
       return s;
@@ -369,16 +497,29 @@
     openSong: function (id) {
       A.stop();
       this.flushSave();
+      if (this.draftRejected()) return false;
       var s = this.lib.get(id);
       if (!s) { UI.toast('That song could not be opened.', 'warn'); return false; }
       this.song = s;
       this.songWasStored = this.lib.seen(id) !== undefined;
-      this.dirty = !this.songWasStored;
+      this.dirty = !this.songWasStored || this.lib.isUnsaved(id);
       this.setSaveStatus(this.lib.temporary() ? 'temporary' : this.songWasStored ? 'saved' : 'error');
       this.resetHistory();
       this.profile.currentSongId = id;
       this.saveProfile();
+      if (this.dirty) this.flushSave(); // its last edits never reached storage: try again and show the real result
       return true;
+    },
+    /* The open song is gone from this tab: open the newest one left, if any. */
+    openAnother: function () {
+      var rest = this.lib.list();
+      this.song = rest.length ? this.lib.get(rest[0].id) : null;
+      this.songWasStored = !!this.song && this.lib.basis(this.song) !== undefined;
+      this.dirty = !!this.song && this.lib.isUnsaved(this.song.id);
+      this.profile.currentSongId = this.song ? this.song.id : null;
+      this.saveProfile();
+      this.resetHistory();
+      if (this.song) this.setSaveStatus(this.dirty ? 'error' : this.lib.temporary() ? 'temporary' : 'saved');
     },
     promptNewSong: function () {
       var self = this;
@@ -387,7 +528,7 @@
           title: 'Start a new song?', character: 'maple',
           body: [h('p', null, 'Your current song stays safe on the Song Shelf. The new song starts the guided tour from the Lyric Workshop.'),
             h('p', { class: 'muted' }, 'Free Write unlocks after you finish your first song.')],
-          actions: [{ label: 'Cancel' }, { label: 'Start new song', primary: true, test: 'confirm-new-song', onClick: function () { self.newSong('guided'); self.go('house'); } }]
+          actions: [{ label: 'Cancel' }, { label: 'Start new song', primary: true, test: 'confirm-new-song', onClick: function () { self.leaveSong(function () { self.newSong('guided'); self.go('house'); }); } }]
         });
         return;
       }
@@ -396,8 +537,8 @@
         body: h('p', null, 'Your current song stays safe on the Song Shelf. How would you like to write this one?'),
         actions: [
           { label: 'Cancel' },
-          { label: 'Guided tour', test: 'new-guided', onClick: function () { self.newSong('guided'); self.go('house'); } },
-          { label: 'Free Write', primary: true, test: 'new-free', onClick: function () { self.newSong('free'); self.go('house'); } }
+          { label: 'Guided tour', test: 'new-guided', onClick: function () { self.leaveSong(function () { self.newSong('guided'); self.go('house'); }); } },
+          { label: 'Free Write', primary: true, test: 'new-free', onClick: function () { self.leaveSong(function () { self.newSong('free'); self.go('house'); }); } }
         ]
       });
     },
@@ -582,7 +723,8 @@
         home: h('button', { type: 'button', class: 'tb-btn tb-home', onclick: function () { self.go('house'); }, 'aria-label': 'Go to the house map' }, UI.icon('home'), h('span', { class: 'tb-label' }, 'House')),
         title: h('span', { class: 'tb-title' }),
         dots: h('span', { class: 'tb-dots' }),
-        save: h('span', { class: 'tb-save', role: 'status', 'aria-live': 'polite' }),
+        // Not a live region: it changes on every keystroke. Save problems are announced by toasts instead.
+        save: h('span', { class: 'tb-save' }),
         shelf: h('button', { type: 'button', class: 'tb-btn tb-shelf', onclick: function () { self.go('shelf'); }, 'data-test': 'tb-shelf' }, UI.icon('shelf'), h('span', { class: 'tb-label' }, 'My Songs')),
         opts: h('button', { type: 'button', class: 'tb-btn tb-opts', onclick: function () { self.showOptions(); }, 'aria-label': 'Options and help', 'data-test': 'tb-options' }, UI.icon('gear'), h('span', { class: 'tb-label' }, 'Options'))
       };
@@ -591,6 +733,31 @@
       bar.appendChild(this.tb.save);
       bar.appendChild(this.tb.shelf);
       bar.appendChild(this.tb.opts);
+      // Stays in view while saving fails, until a save works again or a backup is downloaded.
+      // Not a live region: the warning toast already announces the problem once.
+      this.tb.banner = h('div', { class: 'save-banner', 'data-test': 'save-banner', hidden: true });
+      bar.appendChild(this.tb.banner);
+    },
+    updateSaveBanner: function (state) {
+      var el = this.tb && this.tb.banner, self = this;
+      if (!el || state === 'saving') return; // keep it steady while typing; the next result decides
+      // A backup hides it only until the song changes again.
+      var backedUp = this.song && this.bannerBackupAt && this.song.updatedAt <= this.bannerBackupAt;
+      var show = (state === 'error' || state === 'deleted') && !!this.song && !backedUp;
+      if (state !== 'error' && state !== 'deleted') this.bannerBackupAt = 0;
+      if (!show) { el.hidden = true; UI.clear(el); el.removeAttribute('data-state'); return; }
+      if (!el.hidden && el.getAttribute('data-state') === state) return;
+      UI.clear(el);
+      el.setAttribute('data-state', state);
+      el.appendChild(h('p', null, h('strong', null, state === 'deleted' ? 'This song was deleted in another tab. ' : 'Your latest changes could not be saved on this device. '),
+        'Download a backup to keep them.'));
+      el.appendChild(h('button', { type: 'button', class: 'btn btn-small', 'data-test': 'banner-backup', onclick: function () {
+        if (!self.song) return;
+        UI.downloadText(S.safeFileStem(self.song.title) + ' backup.json', S.exportSongs([self.song]));
+        self.bannerBackupAt = self.song.updatedAt;
+        self.updateSaveBanner(state);
+      } }, SWH.NO_DOWNLOADS ? 'Copy backup' : 'Download backup'));
+      el.hidden = false;
     },
     updateTopbar: function () {
       var bar = document.getElementById('topbar');
@@ -613,10 +780,12 @@
       this.tb.dots.setAttribute('aria-label', 'Rooms: ' + n + ' of 5 complete');
     },
     setSaveStatus: function (state) {
+      this.saveState = state;
       if (!this.tb) return;
       this.tb.save.className = 'tb-save tb-save--' + state;
       this.tb.save.textContent = state === 'saving' ? 'Saving…' : state === 'saved' ? 'Saved' :
         state === 'temporary' ? 'In this tab only' : state === 'deleted' ? 'Deleted in another tab' : 'Not saved';
+      this.updateSaveBanner(state);
     },
 
     /* ---------------- Title screen & welcome ---------------- */
@@ -630,8 +799,9 @@
         h('div', { class: 'title-actions' },
           hasSong ? h('button', { type: 'button', class: 'btn btn-primary btn-big', 'data-test': 'continue', onclick: function () { self.enter(); } }, 'Continue "' + this.song.title + '"') :
             h('button', { type: 'button', class: 'btn btn-primary btn-big', 'data-test': 'step-inside', onclick: function () { self.enter(); } }, 'Step inside'),
-          hasSong ? h('button', { type: 'button', class: 'btn', onclick: function () { self.go('shelf'); } }, 'My Songs (' + this.lib.count() + ')') : null),
-        h('p', { class: 'title-hint' }, 'Turn your sound on. On iPhone, also check the silent switch and volume.'),
+          (hasSong || this.lib.futureList().length) ? h('button', { type: 'button', class: 'btn', onclick: function () { self.go('shelf'); } }, 'My Songs (' + (this.lib.count() + this.lib.futureList().length) + ')') : null),
+        h('p', { class: 'title-hint' }, 'Turn your sound on. On iPhone, also check the silent switch and volume. ',
+          h('button', { type: 'button', class: 'btn btn-small btn-play', 'data-test': 'test-sound', onclick: function () { A.previewChord('C', 'piano', 'C'); } }, UI.icon('play'), ' Test sound')),
         h('p', { class: 'title-version' }, 'Version ' + VERSION + ' · Songs are saved in this browser, on this device.'));
       var art = h('div', { class: 'title-art' });
       art.innerHTML = SWH.House.svg(this.song, this.profile, this.lib.count());
@@ -724,6 +894,7 @@
             h('li', null, 'Songs save automatically on this device. Use Download backup in the Studio to keep a copy somewhere else.'),
             h('li', null, 'No sound? Turn the volume up, check the silent switch on iPhone, and tap a play button once.'),
             h('li', null, 'Talk to any character (tap their picture) for tips.'),
+            h('li', null, 'Keyboard: in a room, Space plays or stops the song when you are not typing or on a button.'),
             h('li', null, 'Keyboard: the melody grid is one stop. Arrow keys move around it and Enter adds a note. On a selected note, arrows move it, plus and minus change its length, Delete removes it and Escape goes back to the grid.'))
         ]
       });
@@ -778,14 +949,14 @@
         actions: [
           { label: 'Close' },
           { label: 'Spin again', test: 'spark-again', onClick: function (api) { api.close(); self.showSpark(); return true; } },
-          { label: 'Start a song with this spark', primary: true, test: 'spark-start', onClick: function () {
-            self.newSong('free', { topic: sp.topic.id, key: sp.key, tempo: sp.tempo, sound: { groove: sp.groove }, spark: sp.rule, title: sp.topic.name + ' Song' });
+          { label: 'Start a song with this spark', primary: true, test: 'spark-start', onClick: function () { self.leaveSong(function () {
+            if (!self.newSong('free', { topic: sp.topic.id, key: sp.key, tempo: sp.tempo, sound: { groove: sp.groove }, spark: sp.rule, title: sp.topic.name + ' Song' })) return;
             if (sp.seed !== 'none') self.commit(function (s) {
-              if (sp.seed === 'chords') { s.chords.verse = sp.verse.chords.slice(); s.chords.chorus = sp.chorus.chords.slice(); }
+              if (sp.seed === 'chords') { s.chords.verse = sp.verse.chords.slice(); s.chords.chorus = sp.chorus.chords.slice(); s.stats.sparkChords = SWH.Stamps.sparkKey(s); }
               else s.melody.verse[0] = M.cloneBar(sp.hook.bar);
             });
             self.go('house');
-          } }
+          }); } }
         ]
       });
     },
@@ -942,47 +1113,71 @@
     renderShelf: function (main) {
       var self = this;
       this.flushSave();
-      var songs = this.lib.list();
+      var songs = this.lib.list(), futureSongs = this.lib.futureList(), damaged = this.lib.damaged(), damagedCount = Object.keys(damaged).length;
       var fileInput = h('input', { type: 'file', accept: '.json,application/json', class: 'sr-only', id: 'import-file', 'data-test': 'import-file' });
       fileInput.addEventListener('change', function () {
         var f = fileInput.files && fileInput.files[0];
         if (!f) return;
+        // A real backup is small; a big wrong file could freeze a phone tab while it is read.
+        if (f.size > 2 * 1024 * 1024) { UI.toast('That file is too big to be a Songwriting House backup.', 'warn'); fileInput.value = ''; return; }
         var reader = new FileReader();
         reader.onload = function () { self.importBackup(String(reader.result)); fileInput.value = ''; };
         reader.readAsText(f);
       });
       var list = h('ul', { class: 'shelf-list' });
-      var search = songs.length >= 4 ? h('input', { type: 'search', id: 'shelf-search', class: 'text-input shelf-search', placeholder: 'Find a song by title', 'aria-label': 'Find a song by title', 'data-test': 'shelf-search' }) : null;
+      var search = songs.length + futureSongs.length >= 4 ? h('input', { type: 'search', id: 'shelf-search', class: 'text-input shelf-search', placeholder: 'Find a song by title', 'aria-label': 'Find a song by title', 'data-test': 'shelf-search' }) : null;
       if (search) search.addEventListener('input', function () {
         var q = search.value.trim().toLowerCase();
         list.querySelectorAll('.record').forEach(function (li) { li.hidden = q && li.getAttribute('data-title').indexOf(q) === -1; });
       });
-      if (!songs.length) list.appendChild(h('li', { class: 'muted' }, 'No songs yet.'));
+      if (!songs.length && !futureSongs.length) list.appendChild(h('li', { class: 'muted' }, 'No songs yet.'));
       songs.forEach(function (s) {
         var isCurrent = self.song && s.id === self.song.id;
         var hue = 0;
         for (var i = 0; i < s.id.length; i++) hue = (hue * 31 + s.id.charCodeAt(i)) % 360;
+        var problem = self.lib.problem(s.id), refused = problem === 'deleted' || problem === 'future';
         list.appendChild(h('li', { class: 'record' + (isCurrent ? ' current' : ''), 'data-song-id': s.id, 'data-title': s.title.toLowerCase() },
           h('span', { class: 'record-disc', style: { '--hue': hue }, 'aria-hidden': 'true' }),
           h('div', { class: 'record-info' },
             h('h2', { class: 'record-title' }, s.title),
             h('p', { class: 'record-meta' }, (s.mode === 'free' ? 'Free Write' : 'Guided tour') + ' · ' + S.progress(s) + ' of 5 rooms · edited ' + UI.formatDate(s.updatedAt)),
-            isCurrent ? h('p', { class: 'record-now' }, 'Open now') : null),
+            isCurrent ? h('p', { class: 'record-now' }, 'Open now') : null,
+            problem ? h('p', { class: 'record-meta', 'data-test': 'record-unsaved' }, h('strong', null, 'Not saved. '),
+              (problem === 'deleted' ? 'This song was deleted in another tab. ' : problem === 'future' ? 'A newer version of Songwriting House saved this song. ' : 'This browser would not store the latest changes. ') +
+              'Your changes are only in this tab.') : null),
+          refused ? h('div', { class: 'record-actions' },
+            h('button', { type: 'button', class: 'btn btn-primary btn-small', 'data-test': 'refused-copy', onclick: function () {
+              var copy = self.lib.keepAsNew(s.id);
+              if (!copy) { UI.toast('The new song could not be saved on this device. Download a backup instead.', 'warn'); return; }
+              if (isCurrent) { self.dirty = false; self.openSong(copy.id); }
+              UI.toast('Saved your changes as "' + copy.title + '".', 'good');
+              self.mount('shelf');
+            } }, 'Save as a new song'),
+            h('button', { type: 'button', class: 'btn btn-small', 'data-test': 'refused-backup', onclick: function () {
+              UI.downloadText(S.safeFileStem(s.title) + ' backup.json', S.exportSongs([s]));
+            } }, 'Download'),
+            h('button', { type: 'button', class: 'btn btn-small btn-danger-ghost', 'data-test': 'refused-discard', onclick: function () {
+              UI.confirmBox('Discard these changes?', 'The changes to "' + s.title + '" that are only in this tab will be lost. Download a backup first if you might want them later.', 'Discard', function () {
+                self.lib.discardUnsaved(s.id);
+                if (isCurrent) self.openAnother();
+                if (self.song) self.mount('shelf'); else self.go('title');
+              });
+            } }, 'Discard')) :
           h('div', { class: 'record-actions' },
             h('button', { type: 'button', class: 'btn btn-primary btn-small', 'data-test': 'open-song', onclick: function () {
-              if (self.openSong(s.id)) { UI.toast('Opened "' + s.title + '".'); self.go(S.progress(s) === 5 ? 'room/studio' : 'house'); }
+              self.leaveSong(function () { if (self.openSong(s.id)) { UI.toast('Opened "' + s.title + '".'); self.go(S.progress(s) === 5 ? 'room/studio' : 'house'); } });
             } }, isCurrent ? 'Continue' : 'Open'),
             S.roomUnlocked(s, 'studio') ? h('button', { type: 'button', class: 'btn btn-small', 'data-test': 'concert-song', 'aria-label': 'Concert: open "' + s.title + '" on the sing-along stage', onclick: function () {
-              if (self.openSong(s.id)) { self.pendingStage = true; self.go('room/studio'); }
+              self.leaveSong(function () { if (self.openSong(s.id)) { self.pendingStage = true; self.go('room/studio'); } });
             } }, 'Concert') : null,
-            S.roomUnlocked(s, 'studio') ? h('button', { type: 'button', class: 'btn btn-small', 'data-test': 'remix-song', 'aria-label': 'Remix: make a copy of "' + s.title + '" to change, and compare it with the original', onclick: function () {
+            S.roomUnlocked(s, 'studio') ? h('button', { type: 'button', class: 'btn btn-small', 'data-test': 'remix-song', 'aria-label': 'Remix: make a copy of "' + s.title + '" to change, and compare it with the original', onclick: function () { self.leaveSong(function () {
               var copy = S.duplicateSong(s);
               copy.title = (s.title + ' (remix)').slice(0, 80);
-              self.lib.save(copy);
+              if (!self.lib.save(copy)) UI.toast('The remix is not saved on this device yet. Download a backup to keep a copy.', 'warn');
               // shortcut: the remix-to-original link lives only for this visit, so the save format stays the same
               (self.remixOf = self.remixOf || {})[copy.id] = s.id;
               if (self.openSong(copy.id)) { UI.toast('Made "' + copy.title + '". The original stays exactly as it was.', 'good'); self.go('room/studio'); }
-            } }, 'Remix') : null,
+            }); } }, 'Remix') : null,
             h('button', { type: 'button', class: 'btn btn-small', 'data-test': 'rename-song', onclick: function () {
               if (isCurrent) { self.renameSong(); return; }
               var input = h('input', { type: 'text', class: 'text-input', maxlength: '80', value: s.title, 'aria-label': 'Song title' });
@@ -991,14 +1186,17 @@
                 if (!copy) { UI.toast('This song is no longer on the shelf.', 'warn'); return; }
                 copy.title = input.value.trim().slice(0, 80) || 'Untitled Song';
                 copy.updatedAt = Date.now();
-                if (!self.lib.save(copy, true)) UI.toast('The title could not be saved.', 'warn');
+                if (!self.lib.save(copy, true)) {
+                  if (self.lib.lastSaveError) self.lib.discardUnsaved(s.id); // only a title: the song itself is gone or newer
+                  UI.toast(self.lib.lastSaveError === 'deleted' ? 'This song is no longer on the shelf.' : 'The title could not be saved.', 'warn');
+                }
                 self.mount('shelf');
               } }] });
             } }, 'Rename'),
             h('button', { type: 'button', class: 'btn btn-small', onclick: function () {
               var copy = S.duplicateSong(s);
-              self.lib.save(copy);
-              UI.toast('Made a copy: "' + copy.title + '".');
+              if (self.lib.save(copy)) UI.toast('Made a copy: "' + copy.title + '".');
+              else UI.toast('"' + copy.title + '" is not saved on this device yet. Download a backup to keep a copy.', 'warn');
               self.mount('shelf');
             } }, 'Duplicate'),
             h('button', { type: 'button', class: 'btn btn-small', onclick: function () {
@@ -1006,21 +1204,32 @@
             } }, 'Download'),
             h('button', { type: 'button', class: 'btn btn-small btn-danger-ghost', onclick: function () {
               UI.confirmBox('Delete this song?', '"' + s.title + '" will be removed from this device. Download a backup first if you might want it later.', 'Delete', function () {
-                if (!self.lib.remove(s.id)) { UI.toast('The song could not be deleted.', 'warn'); return; }
-                if (self.song && self.song.id === s.id) {
-                  var rest = self.lib.list();
-                  self.song = rest[0] || null;
-                  self.songWasStored = !!self.song;
-                  self.dirty = false;
-                  self.profile.currentSongId = self.song ? self.song.id : null;
-                  self.saveProfile();
-                  self.resetHistory();
+                if (!self.lib.remove(s.id, s)) {
+                  if (self.lib.lastRemoveError !== 'changed') { UI.toast('The song could not be deleted.', 'warn'); return; }
+                  UI.toast('"' + s.title + '" was changed in another tab, so it was not deleted. Look at the newer version first, then delete it if you still want to.', 'warn');
+                  self.onOtherTab();
+                  self.mount('shelf');
+                  return;
                 }
+                self.retryUnsaved(); // deleting may have made room
+                if (self.song && self.song.id === s.id) self.openAnother();
                 UI.toast('Deleted "' + s.title + '".');
                 if (self.song) self.mount('shelf'); else self.go('title');
               });
             } }, 'Delete'))));
       });
+      futureSongs.forEach(function (entry) {
+        list.appendChild(h('li', { class: 'record', 'data-future-song': entry.id, 'data-title': entry.title.toLowerCase() },
+          h('div', { class: 'record-info' }, h('h2', { class: 'record-title' }, entry.title),
+            h('p', { class: 'record-meta' }, 'Saved by a newer version. Update Songwriting House to edit it.')),
+          h('div', { class: 'record-actions' },
+            h('button', { type: 'button', class: 'btn btn-small', 'data-test': 'future-download', onclick: function () {
+              UI.downloadText(S.safeFileStem(entry.title) + ' backup.json', S.exportSongs([entry.raw]));
+            } }, 'Download backup'))));
+      });
+      if (damagedCount) list.appendChild(h('li', { class: 'record', 'data-test': 'damaged-note', 'data-title': '' },
+        h('div', { class: 'record-info' }, h('h2', { class: 'record-title' }, damagedCount === 1 ? 'One damaged record' : damagedCount + ' damaged records'),
+          h('p', { class: 'record-meta' }, 'This could not be read as a song. It is kept exactly as it was, and "Download all songs" includes it.'))));
       main.appendChild(h('section', { class: 'shelf-view' },
         h('div', { class: 'shelf-head' },
           h('div', { class: 'shelf-char', html: SWH.Characters.svg('maple') }),
@@ -1030,7 +1239,7 @@
           h('button', { type: 'button', class: 'btn btn-primary', 'data-test': 'shelf-new', onclick: function () { self.promptNewSong(); } }, 'New song'),
           h('label', { class: 'btn', for: 'import-file', tabindex: '0', role: 'button', onkeydown: function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); } } }, 'Import backup'),
           fileInput,
-          h('button', { type: 'button', class: 'btn', disabled: !songs.length, onclick: function () { UI.downloadText('Songwriting House backup.json', S.exportSongs(self.lib.list())); } }, 'Download all songs'),
+          h('button', { type: 'button', class: 'btn', disabled: !songs.length && !futureSongs.length && !damagedCount, onclick: function () { UI.downloadText('Songwriting House backup.json', S.exportSongs(self.lib.allForExport(), self.lib.damaged())); } }, 'Download all songs'),
           h('button', { type: 'button', class: 'btn btn-ghost', onclick: function () { self.go('house'); } }, 'Back to the house')),
         search, list));
     },
@@ -1038,16 +1247,20 @@
       var res = S.importText(text);
       if (!res.songs.length) { UI.toast(res.errors[0] || 'Nothing to import.', 'warn'); return 0; }
       var self = this;
-      var written = 0;
+      var written = 0, same = 0;
       res.songs.forEach(function (s) {
-        if (self.lib.importSong(s)) written++;
+        var r = self.lib.importSong(s);
+        if (r === 'same') same++; else if (r) written++;
       });
-      var failed = res.songs.length - written;
-      UI.toast('Imported ' + written + (written === 1 ? ' song' : ' songs') +
-        (this.lib.temporary() ? ' into this tab only.' : '.') +
+      var failed = res.songs.length - written - same;
+      UI.toast((written || !same ? 'Imported ' + written + (written === 1 ? ' song' : ' songs') +
+        (this.lib.temporary() ? ' into this tab only.' : '.') : '') +
+        (same ? (written ? ' ' : '') + (same === 1 ? '1 song was' : same + ' songs were') + ' already on your shelf, so ' + (same === 1 ? 'it was' : 'they were') + ' skipped.' : '') +
         (failed ? ' ' + failed + ' could not be saved.' : '') +
-        (res.errors.length ? ' ' + res.errors.length + ' could not be read.' : ''), failed || this.lib.temporary() ? 'warn' : 'good');
-      this.checkStamps();
+        (res.errors.length ? ' ' + res.errors.length + ' could not be read.' : '') +
+        (res.shortened.length ? ' Some words in "' + res.shortened[0] + '"' + (res.shortened.length > 1 ? ' and ' + (res.shortened.length - 1) + ' more' : '') + ' did not fit and were left out. Keep the backup file.' : ''),
+        failed || res.shortened.length || this.lib.temporary() ? 'warn' : 'good');
+      if (this.song) this.checkStamps();
       if (this.view === 'shelf') this.mount('shelf');
       return written;
     }
@@ -1055,4 +1268,23 @@
 
   SWH.Rooms = SWH.Rooms || {};
   document.addEventListener('DOMContentLoaded', function () { App.init(); });
+
+  /* The top bar stays on screen, so whatever the keyboard reaches must stop below it, not under it (1.0.4). Its height changes with
+     the window, the text size and the page, so it is measured. */
+  document.addEventListener('DOMContentLoaded', function () {
+    var bar = document.getElementById('topbar'), set = function () { document.documentElement.style.scrollPaddingTop = (bar.offsetHeight ? bar.offsetHeight + 10 : 0) + 'px'; };
+    if (!bar) return;
+    if (window.ResizeObserver) new ResizeObserver(set).observe(bar);
+    window.addEventListener('resize', set);
+    set();
+  });
+
+  /* Offline play: after one visit the game opens without a connection (sw.js; songs are not touched). Only on a website; on this
+     computer's own address only when a test asks, so files being worked on are never answered from a kept copy. */
+  try {
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' ||
+      (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && /[?&]offline-test/.test(location.search)))) {
+      navigator.serviceWorker.register('./sw.js').catch(function () {});
+    }
+  } catch (e) { /* offline play is an extra */ }
 })();

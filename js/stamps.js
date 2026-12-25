@@ -12,7 +12,10 @@
   'use strict';
 
   function allLines(s) { return s.lyrics.verse1.concat(s.lyrics.chorus, s.lyrics.verse2, s.lyrics.verse3, s.lyrics.bridge); }
-  function allChords(s) { return s.chords.verse.concat(s.chords.chorus, s.chords.bridge).filter(Boolean); }
+  /* Chords a Song Spark put in earn no chord stamps until the player changes any of them. */
+  function sparkKey(s) { return s.chords.verse.join() + '|' + s.chords.chorus.join(); }
+  function sparkUntouched(s) { return !!(s.stats && s.stats.sparkChords) && s.stats.sparkChords === sparkKey(s); }
+  function allChords(s) { return (sparkUntouched(s) ? [] : s.chords.verse.concat(s.chords.chorus)).concat(s.chords.bridge).filter(Boolean); }
   var SECTIONS = ['verse1', 'chorus', 'verse2', 'verse3', 'bridge'];
 
   var LIST = [
@@ -70,7 +73,7 @@
     { id: 'twoflavors', room: 'chords', name: 'Two Flavors', hint: 'Give the chorus a different progression from the verse.',
       msg: 'Different chords for verse and chorus create contrast.',
       test: function (s) {
-        return s.chords.verse.every(Boolean) && s.chords.chorus.every(Boolean) && s.chords.verse.join() !== s.chords.chorus.join();
+        return !sparkUntouched(s) && s.chords.verse.every(Boolean) && s.chords.chorus.every(Boolean) && s.chords.verse.join() !== s.chords.chorus.join();
       } },
 
     { id: 'hookfirst', room: 'structure', name: 'Hook First', hint: 'Start an arrangement with the chorus.',
@@ -100,7 +103,11 @@
       test: function (s) { return s.stats.tempos.length >= 2; } },
     { id: 'newkey', room: 'studio', name: 'New Key', hint: 'Play your song in a different key.',
       msg: 'Same song, new key. Everything moved together.',
-      test: function (s) { return s.stats.keys.some(function (k) { return k !== 'C'; }); } },
+      test: function (s) {
+        // Compare with the key the song started in; older songs without one fall back to the first key played, then C.
+        var start = s.stats.startKey || s.stats.keys[0] || 'C';
+        return s.stats.keys.some(function (k) { return k !== start; });
+      } },
     { id: 'mixer', room: 'studio', name: 'Sound Engineer', hint: 'Change the volume of one part on the mixer.',
       msg: 'Balancing the parts changes what stands out.',
       test: function (s) { return s.stats.mixed; } },
@@ -134,5 +141,5 @@
   function forRoom(room) { return LIST.filter(function (s) { return s.room === room; }); }
   function byId(id) { return LIST.filter(function (s) { return s.id === id; })[0] || null; }
 
-  return { LIST: LIST, check: check, forRoom: forRoom, byId: byId };
+  return { LIST: LIST, check: check, forRoom: forRoom, byId: byId, sparkKey: sparkKey };
 });
