@@ -386,6 +386,7 @@
         var wasFull = !info.stopped && state.from === 0;
         state.playing = false;
         if (!refs || !document.body.contains(refs.stage)) return;
+        if ((info.stopped || !state.loop) && refs.remixSaid && refs.remixSaid.textContent === 'Playing the remix.') refs.remixSaid.textContent = '';
         if (wasFull) app.commit(function (x) { x.stats.fullPlays++; });
         if (!info.stopped && state.loop) { play(0); return; }
         if (wasFull) {
@@ -500,7 +501,8 @@
       h('button', { type: 'button', class: 'btn', 'data-test': 'export-json', onclick: function () {
         app.flushSave(true);
         UI.downloadText(S.safeFileStem(song().title) + ' backup.json', S.exportSongs([song()]));
-        if (!SWH.NO_DOWNLOADS) UI.toast('Backup file created. You can import it from the Song Shelf.');
+        if (SWH.NO_DOWNLOADS) UI.toast('Backup text is shown above — copy it into a file to keep it.');
+        else UI.toast('Backup download requested. Once your browser has saved the file, you can import it from the Song Shelf.');
       } }, SWH.NO_DOWNLOADS ? 'Copy backup (.json)' : 'Download backup (.json)'),
       h('button', { type: 'button', class: 'btn', 'data-test': 'export-txt', onclick: function () {
         UI.downloadText(S.safeFileStem(song().title) + ' lyric sheet.txt', S.songToText(song()), 'text/plain');

@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var SWH = window.SWH, M = SWH.Music, S = SWH.Store, A = SWH.Audio, UI = SWH.UI, h = UI.h;
-  var VERSION = '1.0.6';
+  var VERSION = '1.0.9';
   var KEY_BLANK = 'swh.blank'; // sessionStorage: the new, still empty song open in this tab
   var UNDO_PART = { lyrics: 'lyrics', melody: 'melody', chords: 'chords', structure: 'arrangement' };
   // Song fields each undo part restores. Lyric undo also restores scrap paper, so a line moved to scraps comes back once.
@@ -768,10 +768,11 @@
     updateSaveBanner: function (state) {
       var el = this.tb && this.tb.banner, self = this;
       if (!el || state === 'saving') return; // keep it steady while typing; the next result decides
-      // A backup hides it only until the song changes again.
-      var backedUp = this.song && this.bannerBackupAt && this.song.updatedAt <= this.bannerBackupAt;
-      var show = (state === 'error' || state === 'deleted') && !!this.song && !backedUp;
-      if (state !== 'error' && state !== 'deleted') this.bannerBackupAt = 0;
+      // The reminder stays until the save actually goes through (state saved) or the player says
+      // they have the backup (Got it). Requesting a download alone never hides it.
+      var dismissed = !!this.song && !!this.bannerDismissedAt && this.song.updatedAt <= this.bannerDismissedAt;
+      var show = (state === 'error' || state === 'deleted') && !!this.song && !dismissed;
+      if (state !== 'error' && state !== 'deleted') this.bannerDismissedAt = 0;
       if (!show) { el.hidden = true; UI.clear(el); el.removeAttribute('data-state'); return; }
       if (!el.hidden && el.getAttribute('data-state') === state) return;
       UI.clear(el);
@@ -781,9 +782,12 @@
       el.appendChild(h('button', { type: 'button', class: 'btn btn-small', 'data-test': 'banner-backup', onclick: function () {
         if (!self.song) return;
         UI.downloadText(S.safeFileStem(self.song.title) + ' backup.json', S.exportSongs([self.song]));
-        self.bannerBackupAt = self.song.updatedAt;
-        self.updateSaveBanner(state);
+        UI.toast(SWH.NO_DOWNLOADS ? 'Backup text is shown — copy it into a file to keep it.' : 'Backup download requested. Once your browser has saved the file, you can import it from the Song Shelf.');
       } }, SWH.NO_DOWNLOADS ? 'Copy backup' : 'Download backup'));
+      el.appendChild(h('button', { type: 'button', class: 'btn btn-small btn-ghost', 'data-test': 'banner-dismiss', onclick: function () {
+        if (self.song) self.bannerDismissedAt = self.song.updatedAt;
+        self.updateSaveBanner(state);
+      } }, 'Got it'));
       el.hidden = false;
     },
     updateTopbar: function () {
@@ -1150,6 +1154,7 @@
         if (f.size > 2 * 1024 * 1024) { UI.toast('That file is too big to be a Songwriting House backup.', 'warn'); fileInput.value = ''; return; }
         var reader = new FileReader();
         reader.onload = function () { self.importBackup(String(reader.result)); fileInput.value = ''; };
+        reader.onerror = function () { UI.toast('That file could not be read. Nothing was imported.', 'warn'); fileInput.value = ''; };
         reader.readAsText(f);
       });
       var list = h('ul', { class: 'shelf-list' });
@@ -1267,7 +1272,12 @@
           h('button', { type: 'button', class: 'btn btn-primary', 'data-test': 'shelf-new', onclick: function () { self.promptNewSong(); } }, 'New song'),
           h('label', { class: 'btn', for: 'import-file', tabindex: '0', role: 'button', onkeydown: function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); } } }, 'Import backup'),
           fileInput,
-          h('button', { type: 'button', class: 'btn', disabled: !songs.length && !futureSongs.length && !damagedCount, onclick: function () { UI.downloadText('Songwriting House backup.json', S.exportSongs(self.lib.allForExport(), self.lib.damaged())); } }, 'Download all songs'),
+          h('button', { type: 'button', class: 'btn', disabled: !songs.length && !futureSongs.length && !damagedCount, onclick: function () {
+            UI.downloadText('Songwriting House backup.json', S.exportSongs(self.lib.allForExport(), self.lib.damaged()));
+            var ex = self.lib.exportExcluded || 0;
+            if (ex) UI.toast(ex + ' saved version(s) still on this device could not be read and are NOT in this backup file.', 'warn');
+            // Nothing more is said when all is in the file: a message here would hold back the answer to the next press (1.0.9).
+          } }, 'Download all songs'),
           h('button', { type: 'button', class: 'btn btn-ghost', onclick: function () { self.go('house'); } }, 'Back to the house')),
         search, list));
     },
