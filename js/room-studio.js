@@ -446,13 +446,13 @@
     el.appendChild(h('h3', { class: 'sub-title' }, 'Tempo'));
     var out = h('output', { class: 'tempo-out', for: 'tempo' }, tempoLabel(s.tempo));
     var range = h('input', { type: 'range', id: 'tempo', min: '60', max: '140', step: '2', value: String(s.tempo), 'aria-label': 'Tempo in beats per minute', 'data-test': 'tempo' });
-    range.addEventListener('input', function () { out.textContent = tempoLabel(Number(range.value)); });
-    range.addEventListener('change', function () {
+    function tempoInput() {
       var v = Number(range.value);
-      app.commit(function (x) { x.tempo = v; });
+      if (song().tempo !== v) app.commit(function (x) { x.tempo = v; });
       out.textContent = tempoLabel(v);
-      restartIfPlaying();
-    });
+    }
+    range.addEventListener('input', tempoInput);
+    range.addEventListener('change', function () { tempoInput(); restartIfPlaying(); });
     el.appendChild(h('div', { class: 'tempo' }, range, out));
     el.appendChild(h('h3', { class: 'sub-title' }, 'Mixer'));
     el.appendChild(h('p', { class: 'small muted' }, 'Turn parts up or down. All the way left mutes a part.'));
@@ -461,12 +461,13 @@
       var id = 'mix-' + p.key;
       var slider = h('input', { type: 'range', id: id, min: '0', max: '1', step: '0.05', value: String(s.mix[p.key]), 'data-test': id });
       var pct = h('output', { for: id, class: 'mix-val' }, Math.round(s.mix[p.key] * 100) + '%');
-      slider.addEventListener('input', function () { pct.textContent = Math.round(Number(slider.value) * 100) + '%'; });
-      slider.addEventListener('change', function () {
+      function mixInput() {
         var v = Number(slider.value);
-        app.commit(function (x) { x.mix[p.key] = v; x.stats.mixed = true; });
-        restartIfPlaying();
-      });
+        pct.textContent = Math.round(v * 100) + '%';
+        if (song().mix[p.key] !== v) app.commit(function (x) { x.mix[p.key] = v; x.stats.mixed = true; });
+      }
+      slider.addEventListener('input', mixInput);
+      slider.addEventListener('change', function () { mixInput(); restartIfPlaying(); });
       mix.appendChild(h('div', { class: 'mix-row' }, h('label', { for: id }, p.label), slider, pct));
     });
     el.appendChild(mix);
@@ -482,7 +483,7 @@
     var el = UI.clear(refs.save), s = song();
     el.appendChild(h('h2', { class: 'panel-title' }, 'Save & share'));
     var saved = s.flags.saved;
-    el.appendChild(h('p', { class: 'small' }, saved ? 'This song is on your Song Shelf and keeps saving as you work.' : 'Your work autosaves on this device. Press Save to put it on your Song Shelf.'));
+    el.appendChild(h('p', { class: 'small' }, app.lib.temporary() ? 'In this tab only. Keep a backup before leaving.' : !app.kept() ? 'This song is not saved yet. Download a backup.' : saved ? 'This song is on your Song Shelf and keeps saving as you work.' : 'Your work autosaves on this device. Press Save to put it on your Song Shelf.'));
     var wavBtn = SWH.NO_DOWNLOADS ? h('p', { class: 'small muted' }, 'Saving an audio file works in the downloadable version of the game, not on this page.') :
       wavJob ? h('div', { class: 'wav-job' },
         h('button', { type: 'button', class: 'btn', 'data-test': 'export-wav', disabled: true }, wavLabel(wavJob)),
