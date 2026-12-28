@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var SWH = window.SWH, M = SWH.Music, S = SWH.Store, A = SWH.Audio, UI = SWH.UI, h = UI.h;
-  var VERSION = '1.0.12';
+  var VERSION = '1.0.13';
   var KEY_BLANK = 'swh.blank'; // sessionStorage: the new, still empty song open in this tab
   var UNDO_PART = { lyrics: 'lyrics', melody: 'melody', chords: 'chords', structure: 'arrangement' };
   // Song fields each undo part restores. Lyric undo also restores scrap paper, so a line moved to scraps comes back once.
@@ -369,7 +369,7 @@
       var ok = this.lib.save(this.song, this.songWasStored);
       if (!ok && !this.lib.lastSaveError) { // no room: the pending copy gives up its own
         var putBack = this.journal.stepAside();
-        if (putBack) { ok = this.lib.save(this.song, this.songWasStored); if (!ok) putBack(); }
+        if (putBack) { ok = this.lib.save(this.song, this.songWasStored); putBack(ok); }
       }
       if (this.lib.lastKept) UI.toast('"' + this.song.title + '" was also changed in another tab. That version is saved on your Song Shelf as "' + this.lib.lastKept.title + '".', 'warn');
       if (ok) {
